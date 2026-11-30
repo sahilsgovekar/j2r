@@ -18,8 +18,11 @@ fn validate(app: &Application) -> Result<(), &'static str> {
         return Err("missing class name");
     }
     location(app.location.as_ref())?;
-    let project = app.profile == "project-int-v1";
-    if !project && !app.dependencies.is_empty() {
+    let spring = app.profile == "spring-http-v1";
+    if !spring && app.http_endpoint.is_some() {
+        return Err("HTTP endpoint requires the Spring profile");
+    }
+    if !spring && app.profile != "project-int-v1" && !app.dependencies.is_empty() {
         return Err("dependency records require the project profile");
     }
     let mut coordinates = HashSet::new();
@@ -50,6 +53,7 @@ fn validate(app: &Application) -> Result<(), &'static str> {
         ("project-int-v1", None) if !app.methods.is_empty() => {
             validate_methods(&app.methods, true, true)
         }
+        ("spring-http-v1", None) => validate_http(app),
         ("console-v1", Some(main)) if app.methods.is_empty() => {
             location(main.location.as_ref())?;
             for line in &main.lines {
@@ -62,6 +66,56 @@ fn validate(app: &Application) -> Result<(), &'static str> {
         }
         _ => Err("IR payload does not match a supported compatibility profile"),
     }
+}
+
+fn validate_http(app: &Application) -> Result<(), &'static str> {
+    let endpoint = app
+        .http_endpoint
+        .as_ref()
+        .ok_or("missing Spring HTTP endpoint")?;
+    location(endpoint.location.as_ref())?;
+    if !valid_route(&endpoint.route) {
+        return Err("unsupported Spring HTTP route pattern");
+    }
+    if !app.dependencies.iter().any(|artifact| {
+        artifact.coordinate == "org.springframework.boot:spring-boot-starter-web:3.5.8"
+            && artifact.scope == "compile"
+    }) {
+        return Err("missing Spring Boot 3.5.8 web dependency");
+    }
+    let [handler] = app.methods.as_slice() else {
+        return Err("expected one Spring HTTP handler");
+    };
+    if handler.int_parameters.len() != 1 || handler.declaring_class == app.class_name {
+        return Err("expected one int parameter in a separate controller");
+    }
+    validate_methods(&app.methods, false, true)
+}
+
+fn valid_route(route: &str) -> bool {
+    let Some((segment, parameter)) = route
+        .strip_prefix('/')
+        .and_then(|path| path.split_once('/'))
+    else {
+        return false;
+    };
+    let Some(parameter) = parameter
+        .strip_prefix('{')
+        .and_then(|name| name.strip_suffix('}'))
+    else {
+        return false;
+    };
+    !segment.is_empty()
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        && parameter
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+        && parameter
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 fn validate_methods(
@@ -163,6 +217,7 @@ mod tests {
             class_name: "example.Example".into(),
             location: Some(at.clone()),
             console_main: None,
+            http_endpoint: None,
             dependencies: vec![],
             methods: vec![Method {
                 name: "identity".into(),
@@ -204,6 +259,31 @@ mod tests {
         assert_eq!(validate(&app), Err("missing console print literal"));
         app.console_main.as_mut().unwrap().lines[0].location = None;
         assert_eq!(validate(&app), Err("missing or invalid source location"));
+    }
+
+    #[test]
+    fn validates_spring_route_shape_and_handler_parameter() {
+        let mut app = indexed(0);
+        app.profile = "spring-http-v1".into();
+        app.methods[0].declaring_class = "example.Controller".into();
+        app.dependencies.push(MavenArtifact {
+            coordinate: "org.springframework.boot:spring-boot-starter-web:3.5.8".into(),
+            sha256: "a".repeat(64),
+            scope: "compile".into(),
+        });
+        app.http_endpoint = Some(HttpEndpoint {
+            route: "/prices/{id}".into(),
+            location: app.location.clone(),
+        });
+        assert_eq!(validate(&app), Ok(()));
+        app.http_endpoint.as_mut().unwrap().route = "/prices/{*rest}".into();
+        assert_eq!(validate(&app), Err("unsupported Spring HTTP route pattern"));
+        app.http_endpoint.as_mut().unwrap().route = "/prices/{id}".into();
+        app.methods[0].int_parameters.clear();
+        assert_eq!(
+            validate(&app),
+            Err("expected one int parameter in a separate controller")
+        );
     }
 
     #[test]

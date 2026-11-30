@@ -14,9 +14,10 @@ fn run() -> Result<(), String> {
     match args.as_slice() {
         [command, path] if command == "validate" => {
             let app = load(Path::new(path))?;
-            let summary = match &app.console_main {
-                Some(main) => format!("{} print operations", main.lines.len()),
-                None => format!("{} methods", app.methods.len()),
+            let summary = match (&app.console_main, &app.http_endpoint) {
+                (_, Some(endpoint)) => format!("GET {}", endpoint.route),
+                (Some(main), _) => format!("{} print operations", main.lines.len()),
+                (None, None) => format!("{} methods", app.methods.len()),
             };
             println!("{}: {summary} ({})", app.class_name, app.profile);
             Ok(())
@@ -52,11 +53,25 @@ fn build(project: &Path, output: &Path, jar: &Path) -> Result<(), String> {
     let app = load(&frontend.join("application.ir.pb"))?;
     let source = generated.join("src/main.rs");
     fs::create_dir_all(generated.join("src")).map_err(io_error)?;
-    fs::write(
-        generated.join("Cargo.toml"),
-        "[package]\nname = \"j2r-native\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
-    )
-    .map_err(io_error)?;
+    let mut cargo = Command::new("cargo");
+    cargo.args(["+1.96.0", "build", "--release", "--offline"]);
+    let manifest = if app.http_endpoint.is_some() {
+        fs::write(
+            generated.join("Cargo.lock"),
+            include_str!("../../../runtime/spring-http/Cargo.lock"),
+        )
+        .map_err(io_error)?;
+        fs::write(
+            generated.join("src/lib.rs"),
+            include_str!("../../../runtime/spring-http/src/lib.rs"),
+        )
+        .map_err(io_error)?;
+        cargo.arg("--locked");
+        include_str!("../../../runtime/spring-http/Cargo.toml")
+    } else {
+        "[package]\nname = \"j2r-native\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n"
+    };
+    fs::write(generated.join("Cargo.toml"), manifest).map_err(io_error)?;
     fs::write(&source, codegen::emit(&app).to_string()).map_err(io_error)?;
     invoke(
         Command::new("rustfmt")
@@ -65,14 +80,8 @@ fn build(project: &Path, output: &Path, jar: &Path) -> Result<(), String> {
         "J2R-E601 rustfmt",
     )?;
     invoke(
-        Command::new("cargo")
-            .args([
-                "+1.96.0",
-                "build",
-                "--release",
-                "--offline",
-                "--manifest-path",
-            ])
+        cargo
+            .arg("--manifest-path")
             .arg(generated.join("Cargo.toml"))
             .arg("--target-dir")
             .arg(generated.join("target")),

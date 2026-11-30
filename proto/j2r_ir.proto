@@ -17,6 +17,7 @@ message Application {
   string profile = 6;
   ConsoleMain console_main = 7;
   repeated MavenArtifact dependencies = 8;
+  HttpEndpoint http_endpoint = 9;
 }
 message Method {
   string name = 1;
@@ -63,4 +64,9 @@ message MavenArtifact {
   string coordinate = 1;
   string sha256 = 2;
   string scope = 3;
+}
+
+message HttpEndpoint {
+  string route = 1;
+  Location location = 2;
 }

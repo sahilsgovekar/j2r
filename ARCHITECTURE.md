@@ -59,3 +59,19 @@ flowchart LR
     L --> J[JDT compile classpath]
     L --> I[Artifact provenance in IR]
 ```
+
+## Spring HTTP route lowering
+
+The effective Maven path verifies the exact Spring Boot 3.5.8 starter-web graph. JDT resolves the boot call and annotation types in a two-class application. The frontend accepts one controller route with an explicit JSON media type and one primitive path variable. The IR contains the verified route, controller method and normal Java integer expression. The backend validates the shape and supplies the expression closure to a pinned Axum runtime.
+
+```mermaid
+flowchart LR
+    A[Boot application and controller source] --> B[Locked Maven bindings]
+    B --> C[Validate startup and route annotations]
+    C --> D[Route and typed handler IR]
+    D --> E[Generate Axum entry point and build offline]
+    E --> F[Native server]
+    A --> G[Spring Boot reference server]
+    F --> H[HTTP differential tests]
+    G --> H
+```

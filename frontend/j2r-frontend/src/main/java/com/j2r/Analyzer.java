@@ -58,6 +58,9 @@ final class Analyzer {
                 if (ast == null) throw new IOException("JDT did not return an AST for " + source);
                 analyzers.add(checked(project, source, ast, true));
             }
+            if (analyzers.stream().anyMatch(Analyzer::hasSpringMarker)) {
+                return SpringHttp.extract(project, analyzers);
+            }
             return extractProject(project, analyzers);
         }
         parser.setSource(Files.readString(project.source()).toCharArray());
@@ -76,7 +79,26 @@ final class Analyzer {
         return new Analyzer(unit, path, projectCalls);
     }
 
+    boolean hasSpringBootMarker() {
+        return hasClassMarker(SpringHttp.BOOT);
+    }
+
+    private boolean hasSpringMarker() {
+        return hasSpringBootMarker() || hasClassMarker(SpringHttp.CONTROLLER);
+    }
+
+    private boolean hasClassMarker(String name) {
+        for (Object node : unit.types()) {
+            if (node instanceof TypeDeclaration type && SpringHttp.hasMarker(type.modifiers(), name)) return true;
+        }
+        return false;
+    }
+
     private TypeDeclaration checkedClass() {
+        return checkedClass(null);
+    }
+
+    TypeDeclaration checkedClass(String marker) {
         for (Object node : unit.imports()) {
             var declaration = (ImportDeclaration) node;
             if (!projectCalls || declaration.isStatic() || declaration.isOnDemand()
@@ -89,7 +111,10 @@ final class Analyzer {
                 || unit.types().size() != 1 || !(unit.types().getFirst() instanceof TypeDeclaration type)) {
             throw unsupported(unit, "expected one ordinary class without annotations");
         }
-        if (type.isInterface() || !onlyPublic(type.modifiers()) || type.getSuperclassType() != null
+        boolean approvedModifiers = marker == null ? onlyPublic(type.modifiers())
+            : type.getModifiers() == Modifier.PUBLIC && type.modifiers().size() == 2
+                && SpringHttp.hasMarker(type.modifiers(), marker);
+        if (type.isInterface() || !approvedModifiers || type.getSuperclassType() != null
                 || !type.superInterfaceTypes().isEmpty() || !type.typeParameters().isEmpty()
                 || !type.permittedTypes().isEmpty() || type.bodyDeclarations().isEmpty()) {
             throw unsupported(type, "expected a public class with an implicit constructor");
@@ -99,7 +124,7 @@ final class Analyzer {
         return type;
     }
 
-    private Application.Builder application(TypeDeclaration type) {
+    Application.Builder application(TypeDeclaration type) {
         return Application.newBuilder().setSchemaVersion(1).setJavaVersion(21)
             .setClassName(type.resolveBinding().getQualifiedName()).setLocation(at(type));
     }
@@ -145,7 +170,7 @@ final class Analyzer {
             var type = analyzer.checkedClass();
             String owner = type.resolveBinding().getQualifiedName();
             if (!owners.add(owner)) throw analyzer.unsupported(type, "duplicate declaring class");
-            if (app == null) app = analyzer.application(type).setProfile("project-int-v1");
+            if (app == null) app = addArtifacts(analyzer.application(type).setProfile("project-int-v1"), project);
             for (Object member : type.bodyDeclarations()) {
                 if (!(member instanceof MethodDeclaration method) || method.resolveBinding() == null
                         || method.resolveBinding().isRecovered()) {
@@ -156,11 +181,6 @@ final class Analyzer {
                 if (previous != null) throw analyzer.unsupported(method, "duplicate method declaration");
             }
         }
-        for (LockedArtifact artifact : project.artifacts()) {
-            app.addDependencies(MavenArtifact.newBuilder()
-                .setCoordinate(artifact.coordinate()).setSha256(artifact.sha256()).setScope(artifact.scope()));
-        }
-
         var waiting = new HashMap<String, Integer>();
         var callers = new HashMap<String, List<String>>();
         var ready = new ArrayDeque<String>();
@@ -201,12 +221,20 @@ final class Analyzer {
         return app.build();
     }
 
+    static Application.Builder addArtifacts(Application.Builder app, Project project) {
+        for (LockedArtifact artifact : project.artifacts()) {
+            app.addDependencies(MavenArtifact.newBuilder()
+                .setCoordinate(artifact.coordinate()).setSha256(artifact.sha256()).setScope(artifact.scope()));
+        }
+        return app;
+    }
+
     private static String methodKey(MethodInvocation call) {
         var binding = call.resolveMethodBinding();
         return binding == null || binding.isRecovered() ? null : binding.getMethodDeclaration().getKey();
     }
 
-    private ConsoleMain consoleMain(MethodDeclaration main) {
+    SingleVariableDeclaration checkedMain(MethodDeclaration main) {
         var binding = main.resolveBinding();
         if (binding == null || binding.isRecovered() || main.isConstructor()
                 || main.modifiers().size() != 2
@@ -227,6 +255,11 @@ final class Analyzer {
                 || !namedType(element.resolveBinding(), "java.lang.String")) {
             throw unsupported(parameter, "expected a plain String[] main parameter");
         }
+        return parameter;
+    }
+
+    private ConsoleMain consoleMain(MethodDeclaration main) {
+        checkedMain(main);
         var console = ConsoleMain.newBuilder().setLocation(at(main));
         for (Object node : main.getBody().statements()) {
             console.addLines(printLine((Statement) node));
@@ -263,7 +296,7 @@ final class Analyzer {
         return PrintLine.newBuilder().setLocation(at(statement)).setText(text).build();
     }
 
-    private static boolean namedType(ITypeBinding type, String qualifiedName) {
+    static boolean namedType(ITypeBinding type, String qualifiedName) {
         return type != null && !type.isRecovered() && qualifiedName.equals(type.getQualifiedName());
     }
 
@@ -295,6 +328,10 @@ final class Analyzer {
             throw unsupported(method, "expected a plain int return type");
         }
         return ir.setIntResult(expr(result.getExpression(), keys, targets, 0)).build();
+    }
+
+    Expr endpointExpression(Expression node, IVariableBinding parameter) {
+        return expr(node, List.of(parameter.getKey()), Map.of(), 0);
     }
 
     private Expr expr(Expression node, List<String> keys, Map<String, Integer> targets, int depth) {
@@ -342,7 +379,7 @@ final class Analyzer {
         throw unsupported(node, "unsupported int expression or qualified call");
     }
 
-    private static boolean plainInt(Type type) {
+    static boolean plainInt(Type type) {
         return type instanceof PrimitiveType primitive
             && primitive.getPrimitiveTypeCode() == PrimitiveType.INT && primitive.annotations().isEmpty();
     }
@@ -355,13 +392,13 @@ final class Analyzer {
         return modifiers.size() == 1 && modifiers.getFirst() instanceof Modifier modifier && modifier.isPublic();
     }
 
-    private Location at(ASTNode node) {
+    Location at(ASTNode node) {
         int start = node.getStartPosition();
         return Location.newBuilder().setPath(path).setLine(Math.max(1, unit.getLineNumber(start)))
             .setColumn(Math.max(1, unit.getColumnNumber(start) + 1)).build();
     }
 
-    private Rejected unsupported(ASTNode node, String message) {
+    Rejected unsupported(ASTNode node, String message) {
         var at = at(node);
         return new Rejected("J2R-E201", path, at.getLine(), at.getColumn(), message);
     }

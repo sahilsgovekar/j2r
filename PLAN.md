@@ -31,3 +31,7 @@ Files are grouped under `proto/`, `frontend/j2r-frontend/`, `crates/j2r/`, `exam
 ### Effective Maven classpath milestone
 
 Resolve repository parents, imported BOMs, and transitives offline. Require the checked-in Spring Boot starter-web fixture to match Maven's ordered runtime artifact list and JAR hashes. Verify lock drift blocks builds and runtime-only JARs cannot satisfy Java imports. The next gate is Spring source ingestion and a binding-checked controller-to-HTTP slice.
+
+### Spring HTTP acceptance gate
+
+Use the locked Spring Boot starter-web graph to bind one explicit JSON GET route in Java and generate a JVM-free Axum server. Compare HTTP status, content type and bodies with Spring Boot for ordinary values, integer boundaries, invalid arguments and missing routes. Normalize only the error timestamp after checking its format. Verify source-derived output with a changed route and expression, and require source-located rejection of unsupported binding syntax.

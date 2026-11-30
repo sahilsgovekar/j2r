@@ -99,3 +99,22 @@ cargo run --locked -p j2r -- build examples/spring-classpath build/spring-classp
 ```
 
 Expected output is `42`.
+
+## Run the native Spring HTTP example
+
+Use the pinned Spring HTTP fixture under `examples/spring-http`. Populate the trusted local Maven repository and cache the pinned Rust HTTP dependencies once. Native compilation then uses the Cargo cache offline.
+
+```sh
+mvn -B -f examples/spring-http/pom.xml \
+  org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath
+mvn -B -f frontend/j2r-frontend/pom.xml package
+cargo fetch --locked --manifest-path runtime/spring-http/Cargo.toml
+mkdir -p build
+cargo run --locked -p j2r -- build examples/spring-http build/spring-http-demo \
+  frontend/j2r-frontend/target/j2r-frontend-0.1.0.jar
+J2R_ADDR=127.0.0.1:8080 ./build/spring-http-demo/release/j2r-native
+```
+
+From another terminal, `curl -i -H 'Accept: application/json' http://127.0.0.1:8080/prices/4` returns HTTP 200 with the JSON body `5`. The native server defaults to `127.0.0.1:8080`. Stop it with Ctrl+C. See [the Spring HTTP profile](COMPATIBILITY.md#spring-http-profile-spring-http-v1) for the source and HTTP contract.
+
+Run `python3 integration-tests/spring-http.py` to compare generated HTTP responses with the actual Spring Boot service. The harness uses ephemeral loopback ports and a temporary output directory.

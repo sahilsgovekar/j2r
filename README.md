@@ -52,3 +52,5 @@ For a step-by-step guide to converting your own Java source, see [howToUse.md](h
 The multi-file example exercises binding-resolved calls across packages. See the [usage guide](howToUse.md#build-a-multi-file-java-project) for its native CLI invocation and the optional locked Maven classpath.
 
 The Spring classpath fixture verifies offline effective Maven resolution against a real Spring Boot dependency graph. See the [Maven lock workflow](howToUse.md#use-maven-parents-boms-and-transitive-dependencies).
+
+The [Spring HTTP example](howToUse.md#run-the-native-spring-http-example) compiles a single JSON GET route into an Axum server and includes Java-versus-native HTTP tests.

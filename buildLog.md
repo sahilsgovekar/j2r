@@ -99,3 +99,15 @@ Added an offline frontend resolve command and a separate effective Maven lock fo
 Maven packaging passed all 7 Java tests. Rust formatting and all 4 Rust tests passed. Calculator, HelloWorld, static-call and multi-file integration suites passed locally. The Spring classpath suite matched Maven's ordered list and SHA-256 hashes for all 34 runtime JARs. The checked-in Spring Boot 3.5.8 parent supplies the Java release setting and starter version, and JDT bound a type from the transitive Spring Web JAR. Reordering the lock failed before publication. Moving the starter to runtime scope prevented JDT from resolving that import. The documented native fixture returned 42 with an empty process environment.
 
 The fixture establishes Maven resolution and Spring type binding. Spring annotations, dependency injection, bootstrapping and HTTP parity are next-stage work. The lock describes the selected JAR graph, and POM descriptors remain trusted local cache inputs. The updated Ubuntu workflow has yet to run remotely.
+
+## 22. Spring HTTP slice design
+
+Use the verified Spring Boot 3.5.8 starter-web graph for a two-class application with a conventional boot entry point and one controller. Validate the Spring annotation and boot call bindings before lowering the route. Reuse the typed Java int expression tree for the handler, and generate an Axum server against a pinned Cargo lock. Establish the HTTP contract by running the same requests against the original Spring application and the native binary.
+
+## 23. Route extraction and native runtime
+
+Captured Spring Boot reference responses before implementing error rendering. The Java service uses application/json for the supported success and error requests and emits a timestamp, status, error label and path for errors. The default integer converter accepts embedded whitespace and hexadecimal prefixes, so the runtime implements those cases explicitly. The frontend restricts extraction to the tested starter-web artifact graph and verifies the bound boot call, annotations and parameter name. The generator embeds the pinned Axum manifest and lock and reuses the existing wrapping int code generator.
+
+## 24. Spring HTTP acceptance results
+
+Maven packaging passed 7 Java tests. The compiler passed 5 Rust tests, the HTTP runtime passed its conversion test, and both Rust formatting checks passed. The Calculator, HelloWorld, static calls, multi-file and Spring classpath integration suites passed. The new HTTP suite started the actual Spring Boot reference and native Axum process on separate ephemeral ports. All 14 GET comparisons matched status, content type and body under the documented contract. Errors used matching JSON fields after checking and removing the variable timestamps. Changing the controller path and arithmetic changed both servers' results. A mismatched path variable emitted J2R-E201 and produced no release. The generated macOS binary was inspected with otool and links only system libraries. The updated Ubuntu CI workflow has yet to run remotely.

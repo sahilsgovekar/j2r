@@ -19,3 +19,7 @@ jobs:
       - run: bash integration-tests/static-calls.sh
       - run: bash integration-tests/project-int.sh
       - run: bash integration-tests/spring-classpath.sh
+      - run: cargo fmt --manifest-path runtime/spring-http/Cargo.toml -- --check
+      - run: cargo fetch --locked --manifest-path runtime/spring-http/Cargo.toml
+      - run: cargo test --offline --locked --manifest-path runtime/spring-http/Cargo.toml
+      - run: python3 integration-tests/spring-http.py

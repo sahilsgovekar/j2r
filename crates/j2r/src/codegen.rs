@@ -3,6 +3,16 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
 pub fn emit(app: &Application) -> TokenStream {
+    if let Some(endpoint) = &app.http_endpoint {
+        let route = &endpoint.route;
+        let handler = expression(app.methods[0].int_result.as_ref().unwrap());
+        return quote! {
+            #[tokio::main]
+            async fn main() -> std::io::Result<()> {
+                j2r_native::serve(#route, |arg_0: i32| #handler).await
+            }
+        };
+    }
     if let Some(main) = &app.console_main {
         let lines = main.lines.iter().map(|line| line.text.as_ref().unwrap());
         return quote! {
