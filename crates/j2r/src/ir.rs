@@ -18,7 +18,10 @@ fn validate(app: &Application) -> Result<(), &'static str> {
         return Err("missing class name");
     }
     location(app.location.as_ref())?;
-    let routes_profile = app.profile == "spring-json-routes-v1";
+    let routes_profile = matches!(
+        app.profile.as_str(),
+        "spring-json-routes-v1" | "spring-validation-v1"
+    );
     if !routes_profile && (!app.http_routes.is_empty() || app.request_record.is_some()) {
         return Err("route table and request record require the JSON routes profile");
     }
@@ -65,7 +68,7 @@ fn validate(app: &Application) -> Result<(), &'static str> {
             validate_methods(&app.methods, true, true)
         }
         ("spring-http-v1" | "spring-di-record-v1", None) => validate_http(app),
-        ("spring-json-routes-v1", None) => validate_routes(app),
+        ("spring-json-routes-v1" | "spring-validation-v1", None) => validate_routes(app),
         ("console-v1", Some(main)) if app.methods.is_empty() => {
             location(main.location.as_ref())?;
             for line in &main.lines {
@@ -196,10 +199,10 @@ fn validate_di_declarations(app: &Application, controller: &str) -> Result<(), &
         return Err("invalid controller or response record declaration");
     }
     validate_methods(std::slice::from_ref(method), false, true)?;
-    validate_record(record)
+    validate_record(record, false)
 }
 
-fn validate_record(record: &RecordDecl) -> Result<(), &'static str> {
+fn validate_record(record: &RecordDecl, constraints_allowed: bool) -> Result<(), &'static str> {
     location(record.location.as_ref())?;
     if record.qualified_name.split('.').any(str::is_empty) || record.components.is_empty() {
         return Err("missing record declaration or components");
@@ -210,19 +213,47 @@ fn validate_record(record: &RecordDecl) -> Result<(), &'static str> {
         if component.name.is_empty() || !names.insert(&component.name) {
             return Err("missing or duplicate record component name");
         }
+        if !constraints_allowed && !component.constraints.is_empty() {
+            return Err("request constraints require the validation profile");
+        }
+        for constraint in &component.constraints {
+            location(constraint.location.as_ref())?;
+            match int_constraint::Kind::try_from(constraint.kind) {
+                Ok(int_constraint::Kind::Min | int_constraint::Kind::Max)
+                    if constraint.bound.is_some() => {}
+                Ok(int_constraint::Kind::Positive) if constraint.bound.is_none() => {}
+                _ => return Err("unsupported constraint kind or bound"),
+            }
+        }
     }
     Ok(())
 }
 
 fn validate_routes(app: &Application) -> Result<(), &'static str> {
     validate_spring_dependency(app)?;
+    let validation_profile = app.profile == "spring-validation-v1";
+    if validation_profile {
+        for coordinate in [
+            "org.springframework.boot:spring-boot-starter-validation:3.5.8",
+            "org.hibernate.validator:hibernate-validator:8.0.3.Final",
+            "jakarta.validation:jakarta.validation-api:3.0.2",
+        ] {
+            if !app
+                .dependencies
+                .iter()
+                .any(|artifact| artifact.coordinate == coordinate && artifact.scope == "compile")
+            {
+                return Err("missing pinned Jakarta validation dependency");
+            }
+        }
+    }
     let first = app.methods.first().ok_or("missing route handlers")?;
     validate_di_declarations(app, &first.declaring_class)?;
     if app.http_routes.is_empty() || app.http_routes.len() != app.methods.len() {
         return Err("route and handler counts differ");
     }
     if let Some(record) = &app.request_record {
-        validate_record(record)?;
+        validate_record(record, validation_profile)?;
         let service = app.service_binding.as_ref().unwrap();
         if [
             &app.class_name,
@@ -240,6 +271,11 @@ fn validate_routes(app: &Application) -> Result<(), &'static str> {
     let mut post = false;
     for route in &app.http_routes {
         location(route.location.as_ref())?;
+        if route.validate_body
+            && (!validation_profile || route.verb != http_route::Verb::Post as i32)
+        {
+            return Err("body validation requires a POST route in the validation profile");
+        }
         let index = route.handler_index.ok_or("missing route handler index")?;
         let handler = app
             .methods
@@ -567,6 +603,7 @@ mod tests {
         app.response_record = Some(RecordDecl {
             qualified_name: "example.Response".into(),
             components: vec![RecordComponent {
+                constraints: vec![],
                 name: "price".into(),
                 location: app.location.clone(),
             }],
@@ -633,10 +670,12 @@ mod tests {
             location: app.location.clone(),
             components: vec![
                 RecordComponent {
+                    constraints: vec![],
                     name: "id".into(),
                     location: app.location.clone(),
                 },
                 RecordComponent {
+                    constraints: vec![],
                     name: "subtotal".into(),
                     location: app.location.clone(),
                 },
@@ -644,6 +683,7 @@ mod tests {
         });
         app.http_routes = vec![
             HttpRoute {
+                validate_body: false,
                 verb: http_route::Verb::Get as i32,
                 route: endpoint.route,
                 handler_index: Some(0),
@@ -651,6 +691,7 @@ mod tests {
                 location: endpoint.location,
             },
             HttpRoute {
+                validate_body: false,
                 verb: http_route::Verb::Post as i32,
                 route: "/prices/calculate".into(),
                 handler_index: Some(1),
@@ -708,6 +749,95 @@ mod tests {
         assert_eq!(
             validate(&old),
             Err("route table and request record require the JSON routes profile")
+        );
+    }
+
+    fn validated_routes() -> Application {
+        let mut app = json_routes();
+        app.profile = "spring-validation-v1".into();
+        for coordinate in [
+            "org.springframework.boot:spring-boot-starter-validation:3.5.8",
+            "org.hibernate.validator:hibernate-validator:8.0.3.Final",
+            "jakarta.validation:jakarta.validation-api:3.0.2",
+        ] {
+            app.dependencies.push(MavenArtifact {
+                coordinate: coordinate.into(),
+                sha256: "b".repeat(64),
+                scope: "compile".into(),
+            });
+        }
+        app.http_routes[1].validate_body = true;
+        app.request_record.as_mut().unwrap().components[0].constraints = vec![IntConstraint {
+            kind: int_constraint::Kind::Positive as i32,
+            bound: None,
+            location: app.location.clone(),
+        }];
+        app.request_record.as_mut().unwrap().components[1].constraints = vec![
+            IntConstraint {
+                kind: int_constraint::Kind::Min as i32,
+                bound: Some(i64::MIN),
+                location: app.location.clone(),
+            },
+            IntConstraint {
+                kind: int_constraint::Kind::Max as i32,
+                bound: Some(i64::MAX),
+                location: app.location.clone(),
+            },
+        ];
+        app
+    }
+
+    #[test]
+    fn preserves_constraint_bounds_and_route_activation_in_round_trip() {
+        let app = validated_routes();
+        let decoded = Application::decode(app.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(app, decoded);
+        assert_eq!(validate(&decoded), Ok(()));
+        let mut no_valid = app;
+        no_valid.http_routes[1].validate_body = false;
+        assert_eq!(validate(&no_valid), Ok(()));
+    }
+
+    #[test]
+    fn rejects_unsupported_constraint_metadata_and_activation() {
+        let app = validated_routes();
+        let mut invalid = app.clone();
+        invalid.request_record.as_mut().unwrap().components[0].constraints[0].bound = Some(1);
+        assert_eq!(
+            validate(&invalid),
+            Err("unsupported constraint kind or bound")
+        );
+        invalid = app.clone();
+        invalid.request_record.as_mut().unwrap().components[1].constraints[0].bound = None;
+        assert_eq!(
+            validate(&invalid),
+            Err("unsupported constraint kind or bound")
+        );
+        invalid = app.clone();
+        invalid.request_record.as_mut().unwrap().components[0].constraints[0].kind = 99;
+        assert_eq!(
+            validate(&invalid),
+            Err("unsupported constraint kind or bound")
+        );
+        invalid = app.clone();
+        invalid.http_routes[0].validate_body = true;
+        assert_eq!(
+            validate(&invalid),
+            Err("body validation requires a POST route in the validation profile")
+        );
+        invalid = app.clone();
+        invalid.profile = "spring-json-routes-v1".into();
+        assert_eq!(
+            validate(&invalid),
+            Err("request constraints require the validation profile")
+        );
+        invalid = app;
+        invalid
+            .dependencies
+            .retain(|artifact| !artifact.coordinate.starts_with("org.hibernate.validator:"));
+        assert_eq!(
+            validate(&invalid),
+            Err("missing pinned Jakarta validation dependency")
         );
     }
 

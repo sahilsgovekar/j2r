@@ -94,6 +94,7 @@ message RecordDecl {
 message RecordComponent {
   string name = 1;
   Location location = 2;
+  repeated IntConstraint constraints = 3;
 }
 message ServiceCall {
   Expr argument = 1;
@@ -110,4 +111,17 @@ message HttpRoute {
   optional uint32 handler_index = 3;
   repeated Expr record_arguments = 4;
   Location location = 5;
+  bool validate_body = 6;
+}
+
+message IntConstraint {
+  enum Kind {
+    UNSPECIFIED = 0;
+    MIN = 1;
+    MAX = 2;
+    POSITIVE = 3;
+  }
+  Kind kind = 1;
+  optional sint64 bound = 2;
+  Location location = 3;
 }

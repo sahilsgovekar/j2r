@@ -171,3 +171,34 @@ The native executable was also run with only its loopback address in the process
 | Native artifact under `build/spring-json-routes` | Validated as two HTTP routes. Returned HTTP 200 and {"id":4,"price":13} for the documented POST body with only J2R_ADDR in its environment. |
 
 Verification ran on macOS arm64. The generated executable links only system libraries. Ubuntu CI now includes the new suite and has yet to run remotely. Request and response records remain limited to plain int components under the declared UTF-8 JSON contract.
+
+## 33. Jakarta request validation design
+
+Add a pinned Spring Boot starter-validation graph and a spring-validation-v1 profile. Preserve constraint kinds, integral long bounds and source locations in the request-record IR. Record @Valid activation on each POST route so the same annotated DTO can be used by validated and unvalidated handlers. Run validation after JSON coercion and defaults and before controller/service evaluation. Compare the normal Boot JSON error response and successful boundary cases with the Java service.
+
+## 34. Validation lowering and activation
+
+Locked the 39-JAR Spring Boot web-plus-validation graph and packaged it as a frontend support profile. JDT resolves constraint annotation types and declared member values, including integral long constants. The IR stores typed constraints with optional bounds and source locations and preserves @Valid on individual POST routes. Unsupported annotations or explicit message/group/payload attributes produce J2R-E404.
+
+The backend validates constraint kinds, bound presence and route activation context. It generates comparisons after widening each int to i64 so bounds outside the int range retain Java behavior. The runtime decodes the whole request before applying the generated predicate and calls the controller only after that predicate succeeds. A runtime regression test checks that invalid input cannot reach the controller and that floating-point coercion happens before validation.
+
+## 35. Validation differential coverage
+
+The new suite verifies the ordered 39-JAR validation lock against Maven and compares validated and raw handlers with the actual Spring Boot service. It covers inclusive bounds, missing/null primitive fields, numeric-string and floating-point coercions, duplicate properties, decoding errors, unsupported media types and method/path errors.
+
+Source mutations reorder and rename request components, change constraint values using a compile-time expression, and move @Valid to the other POST route. Wide-bound cases exercise Long.MIN_VALUE, Long.MAX_VALUE and bounds just outside int range. An impossible interval rejects every validated request while the raw route remains usable. Removing @Valid from every route preserves the DTO constraints as metadata and skips their activation. Unsupported constraints, containers and explicit custom attributes are checked for J2R-E404 before artifact publication.
+
+## 36. Jakarta validation acceptance results
+
+| Command | Local result |
+| --- | --- |
+| `mvn -B -f frontend/j2r-frontend/pom.xml package` | All 7 Java tests passed and the frontend was rebuilt with both pinned Spring classpath resources. |
+| Both Rust formatting checks | Passed. |
+| `cargo test --workspace --locked` | All 11 compiler tests passed, including long-bound round-trip, constraint metadata and route-activation validation. |
+| `cargo test --offline --locked --manifest-path runtime/spring-http/Cargo.toml` | All 4 runtime tests passed, including validation after decoding and before controller invocation. |
+| `python3 integration-tests/spring-validation.py` | All 58 HTTP comparisons matched the Java reference. The ordered 39-JAR validation graph and hashes matched Maven. All 4 unsupported constraint/attribute cases produced source-located J2R-E404 before publishing IR or a release. |
+| Previous JSON, DI and single-route HTTP suites | All 51, 15 and 14 comparisons passed respectively, along with their rejection cases. |
+| Calculator, HelloWorld, static calls, multi-file and Spring classpath suites | All passed. |
+| Documented build under `build/spring-validation-demo` | Produced validated IR for three routes and the native server. It returned 200 for the valid example, 400 for a zero ID on the @Valid route, and 200 for an empty object on the raw route with only J2R_ADDR in its environment. |
+
+Verification ran on macOS arm64. System-library inspection found no JVM dependency in the executable. The Ubuntu workflow includes the new suite and has yet to run remotely. The profile covers default-group validation on plain int request components with the default Boot JSON error shape.

@@ -109,3 +109,19 @@ flowchart LR
 ```
 
 Request JSON is decoded sequentially into the component-indexed input vector. Missing primitive fields keep Java's zero default, and duplicate fields are checked in source order. Generated POST handlers only receive the completed vector after successful decoding. The runtime selects a router by HTTP method before path specificity, preserving an existing GET variable route when a POST literal route overlaps it.
+
+## Jakarta request validation
+
+The validation profile adds the pinned validation provider to the effective Maven graph. The frontend binds Jakarta annotations, stores typed int constraints with Java long bounds on request components, and marks each @Valid route. The native route decodes JSON first, applies active constraints, and invokes the generated handler only after validation succeeds.
+
+```mermaid
+flowchart LR
+    A[Request record constraints] --> B[Typed validation IR]
+    C[POST parameter with Valid] --> D[Route activation]
+    B --> E[Generated validation predicate]
+    D --> E
+    F[HTTP JSON body] --> G[Jackson-compatible decoding]
+    G --> E
+    E -->|Valid| H[Controller and injected service]
+    E -->|Invalid| I[Spring-compatible 400 JSON]
+```

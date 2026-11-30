@@ -58,3 +58,5 @@ The [Spring HTTP example](howToUse.md#run-the-native-spring-http-example) compil
 The [constructor injection example](howToUse.md#run-a-service-injected-controller-with-a-record-response) wires a stateless service into the controller and returns a Java record as JSON.
 
 The [JSON request example](howToUse.md#post-json-and-get-routes-in-the-same-application) adds POST request records alongside GET routes and compares native request binding with Jackson.
+
+The [Jakarta validation example](howToUse.md#validate-a-json-request-record) adds @Valid, @Min, @Max and @Positive to the JSON request pipeline and checks behavior against Hibernate Validator on Spring Boot.

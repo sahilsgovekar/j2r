@@ -1,4 +1,6 @@
-use crate::ir::{Application, Expr, binary::Operator, expr::Value, http_route::Verb};
+use crate::ir::{
+    Application, Expr, binary::Operator, expr::Value, http_route::Verb, int_constraint::Kind,
+};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
@@ -134,10 +136,15 @@ fn emit_injected_http(app: &Application) -> TokenStream {
                             ResponseRecord { #(#fields: #values),* }
                         }
                     });
-                    post_routes.push(quote! {
-                        .route(#path, j2r_native::post_route(&[#(#components),*],
-                            move |input: Vec<i32>| controller.#function(input).into()))
-                    });
+                    let evaluate =
+                        quote! { move |input: Vec<i32>| controller.#function(input).into() };
+                    let native_route = if route.validate_body {
+                        let validate = validation_predicate(app.request_record.as_ref().unwrap());
+                        quote! { j2r_native::validated_post_route(&[#(#components),*], #validate, #evaluate) }
+                    } else {
+                        quote! { j2r_native::post_route(&[#(#components),*], #evaluate) }
+                    };
+                    post_routes.push(quote! { .route(#path, #native_route) });
                 }
                 Verb::Unspecified => unreachable!("validated HTTP verb"),
             }
@@ -179,6 +186,29 @@ fn emit_injected_http(app: &Application) -> TokenStream {
             #startup
         }
     }
+}
+
+fn validation_predicate(record: &crate::ir::RecordDecl) -> TokenStream {
+    let mut checks = Vec::new();
+    for (index, component) in record.components.iter().enumerate() {
+        for constraint in &component.constraints {
+            let value = quote! { i64::from(input[#index]) };
+            let check = match Kind::try_from(constraint.kind).unwrap() {
+                Kind::Min => {
+                    let bound = constraint.bound.unwrap();
+                    quote! { #value >= #bound }
+                }
+                Kind::Max => {
+                    let bound = constraint.bound.unwrap();
+                    quote! { #value <= #bound }
+                }
+                Kind::Positive => quote! { #value > 0 },
+                Kind::Unspecified => unreachable!("validated constraint kind"),
+            };
+            checks.push(check);
+        }
+    }
+    quote! { |input: &[i32]| true #(&& (#checks))* }
 }
 
 fn expression(expr: &Expr) -> TokenStream {

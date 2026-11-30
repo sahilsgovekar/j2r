@@ -5,7 +5,6 @@ import com.j2r.ir.v1.HttpEndpoint;
 import com.j2r.ir.v1.HttpRoute;
 import com.j2r.ir.v1.Method;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.eclipse.jdt.core.dom.*;
@@ -40,17 +39,10 @@ final class SpringHttp {
                 throw analyzer.unsupported(declaration, "types must be in the application package");
             }
         }
-        try (var stream = SpringHttp.class.getResourceAsStream("/spring-http-profile/j2r-maven.lock")) {
-            if (stream == null) throw new IOException("missing Spring HTTP profile classpath");
-            var expected = new String(stream.readAllBytes(), StandardCharsets.UTF_8).lines().toList();
-            if (!expected.equals(EffectiveMaven.entries(project.artifacts()))) {
-                throw Project.invalid("spring-http-v1 requires the pinned Spring Boot 3.5.8 web graph",
-                    EffectiveMaven.LOCK);
-            }
-        }
+        boolean validationClasspath = SpringValidation.checkClasspath(project);
         checkBoot(appAnalyzer, app);
         if (sources.size() != 2) {
-            return SpringDi.extract(project, sources, appAnalyzer, app);
+            return SpringDi.extract(project, sources, appAnalyzer, app, validationClasspath);
         }
         var controllerAnalyzer = sources.stream().filter(source -> source != appAnalyzer).findFirst().orElseThrow();
         var controller = controllerAnalyzer.checkedClass(CONTROLLER);
@@ -95,7 +87,7 @@ final class SpringHttp {
     }
 
     record Handler(MethodDeclaration method, IVariableBinding parameter,
-            ReturnStatement result, NormalAnnotation mapping, String route, HttpRoute.Verb verb) {}
+            ReturnStatement result, NormalAnnotation mapping, String route, HttpRoute.Verb verb, boolean validateBody) {}
 
     private static ReturnStatement checkedHandler(Analyzer analyzer, MethodDeclaration handler, boolean intReturn) {
         if (handler.isConstructor() || handler.modifiers().size() != 2
@@ -138,7 +130,7 @@ final class SpringHttp {
             throw analyzer.unsupported(parameter, "expected int @PathVariable matching the route placeholder");
         }
 
-        return new Handler(handler, variable, result, annotation, route, HttpRoute.Verb.GET);
+        return new Handler(handler, variable, result, annotation, route, HttpRoute.Verb.GET, false);
     }
 
     static boolean isPost(MethodDeclaration method) {
@@ -160,14 +152,17 @@ final class SpringHttp {
         }
         var parameter = (SingleVariableDeclaration) method.parameters().getFirst();
         var variable = parameter.resolveBinding();
+        boolean validateBody = parameter.modifiers().stream().anyMatch(node ->
+            node instanceof Annotation parameterAnnotation && SpringValidation.isValid(parameterAnnotation));
+        int expectedModifiers = validateBody ? 2 : 1;
         if (variable == null || variable.isRecovered() || !variable.getType().isRecord()
                 || parameter.isVarargs() || !parameter.extraDimensions().isEmpty()
                 || !(parameter.getType() instanceof SimpleType type) || !type.annotations().isEmpty()
-                || parameter.modifiers().size() != 1
+                || parameter.modifiers().size() != expectedModifiers
                 || !hasMarker(parameter.modifiers(), REQUEST_BODY)) {
             throw analyzer.unsupported(parameter, "expected a plain record parameter with @RequestBody");
         }
-        return new Handler(method, variable, result, annotation, route, HttpRoute.Verb.POST);
+        return new Handler(method, variable, result, annotation, route, HttpRoute.Verb.POST, validateBody);
     }
 
     private static Application endpoint(Project project, Application.Builder app, Analyzer analyzer,

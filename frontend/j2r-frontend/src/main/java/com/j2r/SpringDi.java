@@ -11,7 +11,7 @@ final class SpringDi {
 
     private record Source(Analyzer analyzer, AbstractTypeDeclaration declaration) {}
 
-    static Application extract(Project project, List<Analyzer> analyzers, Analyzer boot, TypeDeclaration app) {
+    static Application extract(Project project, List<Analyzer> analyzers, Analyzer boot, TypeDeclaration app, boolean validationClasspath) {
         var sources = analyzers.stream().filter(analyzer -> analyzer != boot)
             .map(analyzer -> new Source(analyzer, analyzer.checkedDeclaration())).toList();
         var controllers = sources.stream().filter(source ->
@@ -62,7 +62,7 @@ final class SpringDi {
         var responseBinding = routes.getFirst().method().getReturnType2().resolveBinding();
         var records = sources.stream().filter(source -> source.declaration() instanceof RecordDeclaration).toList();
         var responseSource = recordSource(records, responseBinding, controller.analyzer(), routes.getFirst().method());
-        var recordIr = checkedRecord(responseSource);
+        var recordIr = checkedRecord(responseSource, false);
         Source requestSource = null;
         RecordDecl requestIr = null;
         for (var route : routes) {
@@ -72,7 +72,7 @@ final class SpringDi {
                     throw controller.analyzer().unsupported(route.method(), "POST handlers must use the same request record");
                 }
                 requestSource = candidate;
-                requestIr = checkedRecord(candidate);
+                requestIr = checkedRecord(candidate, validationClasspath);
             }
         }
         if (requestSource == responseSource) {
@@ -85,9 +85,18 @@ final class SpringDi {
             }
         }
 
+        boolean validates = routes.stream().anyMatch(SpringHttp.Handler::validateBody);
+        boolean constrained = requestIr != null && requestIr.getComponentsList().stream()
+            .anyMatch(component -> component.getConstraintsCount() > 0);
+        boolean validationProfile = validates || constrained;
+        if (validationProfile && !validationClasspath) {
+            throw boot.unsupported(app, "request validation requires the pinned validation dependency graph");
+        }
         boolean routeTable = routes.size() > 1 || requestSource != null;
+        String profile = validationProfile ? "spring-validation-v1"
+            : routeTable ? "spring-json-routes-v1" : "spring-di-record-v1";
         var application = Analyzer.addArtifacts(boot.application(app), project)
-            .setProfile(routeTable ? "spring-json-routes-v1" : "spring-di-record-v1")
+            .setProfile(profile)
             .setResponseRecord(recordIr)
             .setServiceBinding(ServiceBinding.newBuilder().setFieldName(field.getName())
                 .setDependencyType(field.getType().getQualifiedName())
@@ -116,6 +125,7 @@ final class SpringDi {
             var arguments = responseArguments(controller.analyzer(), route, responseSource, recordIr, injected);
             if (routeTable) {
                 application.addHttpRoutes(HttpRoute.newBuilder().setVerb(route.verb()).setRoute(route.route())
+                    .setValidateBody(route.validateBody())
                     .setHandlerIndex(application.getMethodsCount()).addAllRecordArguments(arguments)
                     .setLocation(controller.analyzer().at(route.mapping())));
             } else {
@@ -250,7 +260,7 @@ final class SpringDi {
         return method.resolveBinding();
     }
 
-    private static RecordDecl checkedRecord(Source source) {
+    private static RecordDecl checkedRecord(Source source, boolean constraintsAllowed) {
         var record = (RecordDeclaration) source.declaration();
         if (record.modifiers().size() != 1 || record.getModifiers() != Modifier.PUBLIC
                 || !record.typeParameters().isEmpty() || !record.superInterfaceTypes().isEmpty()
@@ -261,12 +271,19 @@ final class SpringDi {
             .setLocation(source.analyzer().at(record));
         for (Object node : record.recordComponents()) {
             var component = (SingleVariableDeclaration) node;
-            if (!Analyzer.plainInt(component.getType()) || !component.modifiers().isEmpty()
+            if (!Analyzer.plainInt(component.getType()) || !constraintsAllowed && !component.modifiers().isEmpty()
                     || component.isVarargs() || !component.extraDimensions().isEmpty()) {
                 throw source.analyzer().unsupported(component, "expected a plain int record component");
             }
-            ir.addComponents(RecordComponent.newBuilder().setName(component.getName().getIdentifier())
-                .setLocation(source.analyzer().at(component)));
+            var value = RecordComponent.newBuilder().setName(component.getName().getIdentifier())
+                .setLocation(source.analyzer().at(component));
+            for (Object modifier : component.modifiers()) {
+                if (!(modifier instanceof Annotation annotation)) {
+                    throw source.analyzer().unsupported(component, "expected request constraint annotations");
+                }
+                value.addConstraints(SpringValidation.constraint(source.analyzer(), annotation));
+            }
+            ir.addComponents(value);
         }
         return ir.build();
     }

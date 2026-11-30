@@ -47,3 +47,9 @@ The constructor injection and JSON record milestone passed local acceptance. The
 Add POST JSON request-record binding alongside the existing GET route. Generate a native route table and binding-derived request component access. Compare both servers for valid and overflow inputs, missing/null fields, incorrect types, malformed JSON and unknown routes. Preserve constructor injection, record responses and prior profiles. Unsupported mapping or DTO constructs must block builds with source-located diagnostics.
 
 The JSON requests and multiple-route milestone passed local acceptance. Both the two-route fixture and its three-route mutation matched Spring Boot. Validation annotations and broader DTO types remain follow-up milestones.
+
+### Jakarta request validation milestone
+
+Lock the Spring Boot 3.5.8 validation graph. Bind @Valid, @Min, @Max and @Positive through JDT and reject unsupported constraint attributes and annotations with source locations. Verify missing/null defaults, coercion order, inclusive bounds, positive values and route-specific validation against Spring Boot. Preserve previous profiles and document the input and error contract.
+
+The Jakarta request validation milestone passed local acceptance. The native service matched Spring Boot for constraint boundaries, JSON conversion order, per-route activation and unsupported-constraint diagnostics. Broader DTO types and validation constraints remain follow-up work.

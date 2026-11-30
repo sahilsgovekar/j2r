@@ -35,6 +35,14 @@ pub fn post_route(
     components: &'static [&'static str],
     evaluate: impl Fn(Vec<i32>) -> serde_json::Value + Copy + Send + Sync + 'static,
 ) -> MethodRouter {
+    validated_post_route(components, |_| true, evaluate)
+}
+
+pub fn validated_post_route(
+    components: &'static [&'static str],
+    validate: impl Fn(&[i32]) -> bool + Copy + Send + Sync + 'static,
+    evaluate: impl Fn(Vec<i32>) -> serde_json::Value + Copy + Send + Sync + 'static,
+) -> MethodRouter {
     post(move |request: Request| async move {
         let path = request.uri().path().to_owned();
         let content_type = request
@@ -53,8 +61,8 @@ pub fn post_route(
             Err(_) => return error(StatusCode::BAD_REQUEST, &path),
         };
         match request::decode(&bytes, components) {
-            Ok(values) => Json(evaluate(values)).into_response(),
-            Err(_) => error(StatusCode::BAD_REQUEST, &path),
+            Ok(values) if validate(&values) => Json(evaluate(values)).into_response(),
+            _ => error(StatusCode::BAD_REQUEST, &path),
         }
     })
 }
@@ -160,5 +168,62 @@ mod tests {
         ] {
             assert_eq!(parse_path_int(input), expected, "{input}");
         }
+    }
+    #[tokio::test]
+    async fn validates_decoded_values_before_invoking_the_controller() {
+        use axum::{
+            Router,
+            body::{Body, to_bytes},
+            http::{Request, StatusCode},
+        };
+        use tower::ServiceExt;
+
+        let reject = Router::new().route(
+            "/check",
+            super::validated_post_route(
+                &["id"],
+                |values| values[0] > 0,
+                |_| panic!("invalid input reached the controller"),
+            ),
+        );
+        let response = reject
+            .oneshot(
+                Request::post("/check")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["status"],
+            400
+        );
+
+        let accept = Router::new().route(
+            "/check",
+            super::validated_post_route(
+                &["id"],
+                |values| values[0] == 1,
+                |values| serde_json::json!({"id": values[0]}),
+            ),
+        );
+        let response = accept
+            .oneshot(
+                Request::post("/check")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"id":1.9}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"id":1})
+        );
     }
 }

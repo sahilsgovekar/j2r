@@ -20,6 +20,11 @@
         <targetPath>spring-http-profile</targetPath>
         <includes><include>j2r-maven.lock</include></includes>
       </resource>
+      <resource>
+        <directory>${project.basedir}/../../examples/spring-validation</directory>
+        <targetPath>spring-validation-profile</targetPath>
+        <includes><include>j2r-maven.lock</include></includes>
+      </resource>
     </resources>
     <extensions>
       <extension><groupId>kr.motd.maven</groupId><artifactId>os-maven-plugin</artifactId><version>1.7.1</version></extension>

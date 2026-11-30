@@ -161,3 +161,33 @@ curl -i -H 'Accept: application/json' -H 'Content-Type: application/json' \
 The GET response is `{"id":4,"price":5}`. The POST response is `{"id":4,"price":13}`. Both use HTTP 200. Stop the server with Ctrl+C.
 
 Run `python3 integration-tests/spring-json-routes.py` to compare native and Java responses for JSON coercion, malformed input and multiple routes. The compatibility profile documents the supported request shape and Jackson defaults. A missing integer field defaults to zero, so an empty JSON object is accepted.
+
+## Validate a JSON request record
+
+The fixture in `examples/spring-validation` uses a positive ID, a subtotal between 0 and 1000, and a fee between 0 and 100. Its controller applies @Valid to /prices/calculate. The /prices/raw handler shares the request record and omits @Valid.
+
+Populate the trusted Maven cache for the new starter and rebuild the frontend. Native compilation uses the locked dependency graphs.
+
+```sh
+mvn -B -f examples/spring-validation/pom.xml \
+  org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath
+mvn -B -f frontend/j2r-frontend/pom.xml package
+cargo fetch --locked --manifest-path runtime/spring-http/Cargo.toml
+mkdir -p build
+cargo run --locked -p j2r -- build examples/spring-validation build/spring-validation-demo \
+  frontend/j2r-frontend/target/j2r-frontend-0.1.0.jar
+J2R_ADDR=127.0.0.1:8080 ./build/spring-validation-demo/release/j2r-native
+```
+
+In another terminal, send a valid request and a request that violates @Positive.
+
+```sh
+curl -i -H 'Content-Type: application/json' \
+  -d '{"id":4,"subtotal":10,"fee":2}' http://127.0.0.1:8080/prices/calculate
+curl -i -H 'Content-Type: application/json' \
+  -d '{"id":0,"subtotal":10,"fee":2}' http://127.0.0.1:8080/prices/calculate
+```
+
+The first returns HTTP 200 and `{"id":4,"price":13}`. The second returns HTTP 400 with the default Boot error JSON. Missing or null IDs also become zero and fail validation. An empty request object sent to /prices/raw returns HTTP 200 because that handler omits @Valid.
+
+Run `python3 integration-tests/spring-validation.py` for Maven graph parity, validation boundary and JSON coercion comparisons, source mutation checks and unsupported-constraint diagnostics.
