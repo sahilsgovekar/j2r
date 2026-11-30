@@ -40,6 +40,8 @@ message Expr {
     StaticCall static_call = 5;
     ServiceCall service_call = 6;
     uint32 request_component = 7;
+    Utf16Literal string_literal = 8;
+    bool null_literal = 9;
   }
 }
 message Binary {
@@ -95,6 +97,12 @@ message RecordComponent {
   string name = 1;
   Location location = 2;
   repeated IntConstraint constraints = 3;
+  enum Kind {
+    INT = 0;
+    STRING = 1;
+  }
+  Kind kind = 4;
+  repeated StringConstraint string_constraints = 5;
 }
 message ServiceCall {
   Expr argument = 1;
@@ -124,4 +132,19 @@ message IntConstraint {
   Kind kind = 1;
   optional sint64 bound = 2;
   Location location = 3;
+}
+
+message Utf16Literal {
+  repeated uint32 code_units = 1;
+}
+message StringConstraint {
+  enum Kind {
+    UNSPECIFIED = 0;
+    NOT_BLANK = 1;
+    SIZE = 2;
+  }
+  Kind kind = 1;
+  optional uint32 min = 2;
+  optional uint32 max = 3;
+  Location location = 4;
 }

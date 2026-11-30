@@ -191,3 +191,30 @@ curl -i -H 'Content-Type: application/json' \
 The first returns HTTP 200 and `{"id":4,"price":13}`. The second returns HTTP 400 with the default Boot error JSON. Missing or null IDs also become zero and fail validation. An empty request object sent to /prices/raw returns HTTP 200 because that handler omits @Valid.
 
 Run `python3 integration-tests/spring-validation.py` for Maven graph parity, validation boundary and JSON coercion comparisons, source mutation checks and unsupported-constraint diagnostics.
+
+## Use names, optional notes and String validation
+
+The fixture in `examples/spring-string-dto` adds a name and optional note to the pricing request and response. The name uses @NotBlank and @Size(max = 12). The note uses @Size(max = 20) and accepts null. Size counts Java UTF-16 units, so an emoji commonly counts as two units.
+
+```sh
+mvn -B -f examples/spring-string-dto/pom.xml \
+  org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath
+mvn -B -f frontend/j2r-frontend/pom.xml package
+cargo fetch --locked --manifest-path runtime/spring-http/Cargo.toml
+mkdir -p build
+cargo run --locked -p j2r -- build examples/spring-string-dto build/spring-string-dto-demo \
+  frontend/j2r-frontend/target/j2r-frontend-0.1.0.jar
+J2R_ADDR=127.0.0.1:8080 ./build/spring-string-dto-demo/release/j2r-native
+```
+
+In another terminal, send a name and omit the optional note.
+
+```sh
+curl -i -H 'Content-Type: application/json' \
+  -d '{"id":4,"subtotal":10,"fee":2,"name":"Ada"}' \
+  http://127.0.0.1:8080/prices/calculate
+```
+
+The response is HTTP 200 with `{"id":4,"price":13,"name":"Ada","note":null}`. A missing, null or ASCII-whitespace-only name returns 400 on the validated route. Sending the same body to /prices/raw skips validation. Fields can be copied into responses or populated with ordinary String and null literals.
+
+Run `python3 integration-tests/spring-string-dto.py` to compare nullable fields, escaped text, Unicode, UTF-16 length checks and scalar coercion against Spring Boot. It also changes record order, names, bounds and response literals and verifies unsupported String operations fail at build time.

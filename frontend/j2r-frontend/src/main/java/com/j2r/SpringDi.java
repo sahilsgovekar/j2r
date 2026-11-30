@@ -87,14 +87,20 @@ final class SpringDi {
 
         boolean validates = routes.stream().anyMatch(SpringHttp.Handler::validateBody);
         boolean constrained = requestIr != null && requestIr.getComponentsList().stream()
-            .anyMatch(component -> component.getConstraintsCount() > 0);
+            .anyMatch(component -> component.getConstraintsCount() > 0 || component.getStringConstraintsCount() > 0);
         boolean validationProfile = validates || constrained;
         if (validationProfile && !validationClasspath) {
             throw boot.unsupported(app, "request validation requires the pinned validation dependency graph");
         }
         boolean routeTable = routes.size() > 1 || requestSource != null;
-        String profile = validationProfile ? "spring-validation-v1"
+        boolean strings = recordIr.getComponentsList().stream()
+            .anyMatch(component -> component.getKind() == RecordComponent.Kind.STRING)
+            || requestIr != null && requestIr.getComponentsList().stream()
+                .anyMatch(component -> component.getKind() == RecordComponent.Kind.STRING);
+        String profile = strings ? "spring-string-dto-v1"
+            : validationProfile ? "spring-validation-v1"
             : routeTable ? "spring-json-routes-v1" : "spring-di-record-v1";
+        routeTable = routeTable || strings;
         var application = Analyzer.addArtifacts(boot.application(app), project)
             .setProfile(profile)
             .setResponseRecord(recordIr)
@@ -164,8 +170,12 @@ final class SpringDi {
             throw analyzer.unsupported(creation, "unresolved canonical record constructor");
         }
         var arguments = new ArrayList<Expr>();
-        for (Object argument : creation.arguments()) {
-            arguments.add(analyzer.recordArgument((Expression) argument, route.parameter(), injected));
+        for (int index = 0; index < creation.arguments().size(); index++) {
+            var argument = (Expression) creation.arguments().get(index);
+            var component = recordIr.getComponents(index);
+            arguments.add(component.getKind() == RecordComponent.Kind.STRING
+                ? analyzer.stringRecordArgument(argument, route.parameter(), injected)
+                : analyzer.recordArgument(argument, route.parameter(), injected));
         }
         return arguments;
     }
@@ -271,17 +281,20 @@ final class SpringDi {
             .setLocation(source.analyzer().at(record));
         for (Object node : record.recordComponents()) {
             var component = (SingleVariableDeclaration) node;
-            if (!Analyzer.plainInt(component.getType()) || !constraintsAllowed && !component.modifiers().isEmpty()
+            boolean string = Analyzer.plainString(component.getType());
+            if (!Analyzer.plainInt(component.getType()) && !string || !constraintsAllowed && !component.modifiers().isEmpty()
                     || component.isVarargs() || !component.extraDimensions().isEmpty()) {
-                throw source.analyzer().unsupported(component, "expected a plain int record component");
+                throw source.analyzer().unsupported(component, "expected a plain int record component or String component");
             }
             var value = RecordComponent.newBuilder().setName(component.getName().getIdentifier())
+                .setKind(string ? RecordComponent.Kind.STRING : RecordComponent.Kind.INT)
                 .setLocation(source.analyzer().at(component));
             for (Object modifier : component.modifiers()) {
                 if (!(modifier instanceof Annotation annotation)) {
                     throw source.analyzer().unsupported(component, "expected request constraint annotations");
                 }
-                value.addConstraints(SpringValidation.constraint(source.analyzer(), annotation));
+                if (string) value.addStringConstraints(SpringValidation.stringConstraint(source.analyzer(), annotation));
+                else value.addConstraints(SpringValidation.constraint(source.analyzer(), annotation));
             }
             ir.addComponents(value);
         }

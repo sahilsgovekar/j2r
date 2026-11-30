@@ -364,6 +364,36 @@ final class Analyzer {
         return expr(node, List.of(parameter.getKey()), Map.of(), service, 0);
     }
 
+    Expr stringRecordArgument(Expression node, IVariableBinding parameter, InjectedCall service) {
+        int depth = 0;
+        while (node instanceof ParenthesizedExpression parent) {
+            if (++depth > 32) throw unsupported(node, "String expression nesting exceeds 32 levels");
+            node = parent.getExpression();
+        }
+        var ir = Expr.newBuilder().setLocation(at(node));
+        if (node instanceof NullLiteral) return ir.setNullLiteral(true).build();
+        if (!namedType(node.resolveTypeBinding(), "java.lang.String")) {
+            throw unsupported(node, "expected a String record component expression");
+        }
+        if (node instanceof StringLiteral literal) {
+            var value = Utf16Literal.newBuilder();
+            literal.getLiteralValue().chars().forEach(value::addCodeUnits);
+            return ir.setStringLiteral(value).build();
+        }
+        if (node instanceof MethodInvocation call && service.request() != null
+                && call.getExpression() instanceof SimpleName receiver
+                && service.request().isEqualTo(receiver.resolveBinding())
+                && call.typeArguments().isEmpty() && call.arguments().isEmpty()) {
+            var target = call.resolveMethodBinding();
+            int index = service.requestComponents().indexOf(call.getName().getIdentifier());
+            if (index >= 0 && target != null && !target.isRecovered()
+                    && target.getDeclaringClass().isEqualTo(service.request().getType())) {
+                return ir.setRequestComponent(index).build();
+            }
+        }
+        throw unsupported(node, "expected a request String accessor, String literal or null");
+    }
+
     private Expr expr(Expression node, List<String> keys, Map<String, Integer> targets, int depth) {
         return expr(node, keys, targets, null, depth);
     }
@@ -445,6 +475,11 @@ final class Analyzer {
     static boolean plainInt(Type type) {
         return type instanceof PrimitiveType primitive
             && primitive.getPrimitiveTypeCode() == PrimitiveType.INT && primitive.annotations().isEmpty();
+    }
+
+    static boolean plainString(Type type) {
+        return type instanceof SimpleType value && value.annotations().isEmpty()
+            && namedType(value.resolveBinding(), "java.lang.String");
     }
 
     private static boolean isInt(ITypeBinding type) {

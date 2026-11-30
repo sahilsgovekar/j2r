@@ -1,6 +1,7 @@
 package com.j2r;
 
 import com.j2r.ir.v1.IntConstraint;
+import com.j2r.ir.v1.StringConstraint;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -54,6 +55,39 @@ final class SpringValidation {
             if (value instanceof Character character) return ir.setBound(character).build();
         }
         throw unsupported(analyzer, annotation, "constraint supports only its default attributes and an integral bound");
+    }
+
+    static StringConstraint stringConstraint(Analyzer analyzer, Annotation annotation) {
+        var binding = annotation.resolveAnnotationBinding();
+        if (binding == null || binding.isRecovered()) {
+            throw unsupported(analyzer, annotation, "unresolved String constraint");
+        }
+        String name = binding.getAnnotationType().getQualifiedName();
+        var pairs = binding.getDeclaredMemberValuePairs();
+        if (name.equals(PREFIX + "NotBlank") && pairs.length == 0) {
+            return StringConstraint.newBuilder().setKind(StringConstraint.Kind.NOT_BLANK)
+                .setLocation(analyzer.at(annotation)).build();
+        }
+        if (name.equals(PREFIX + "Size")) {
+            int min = 0;
+            int max = Integer.MAX_VALUE;
+            for (var pair : pairs) {
+                if (!(pair.getValue() instanceof Integer value)) {
+                    throw unsupported(analyzer, annotation, "Size supports only integral min/max and default attributes");
+                }
+                switch (pair.getName()) {
+                    case "min" -> min = value;
+                    case "max" -> max = value;
+                    default -> throw unsupported(analyzer, annotation, "Size supports only min/max and default attributes");
+                }
+            }
+            if (min < 0 || max < min) {
+                throw unsupported(analyzer, annotation, "Size requires 0 <= min <= max");
+            }
+            return StringConstraint.newBuilder().setKind(StringConstraint.Kind.SIZE)
+                .setMin(min).setMax(max).setLocation(analyzer.at(annotation)).build();
+        }
+        throw unsupported(analyzer, annotation, "unsupported String constraint " + name);
     }
 
     private static Rejected unsupported(Analyzer analyzer, Annotation annotation, String message) {

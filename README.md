@@ -60,3 +60,5 @@ The [constructor injection example](howToUse.md#run-a-service-injected-controlle
 The [JSON request example](howToUse.md#post-json-and-get-routes-in-the-same-application) adds POST request records alongside GET routes and compares native request binding with Jackson.
 
 The [Jakarta validation example](howToUse.md#validate-a-json-request-record) adds @Valid, @Min, @Max and @Positive to the JSON request pipeline and checks behavior against Hibernate Validator on Spring Boot.
+
+The [String DTO example](howToUse.md#use-names-optional-notes-and-string-validation) adds nullable names/notes, UTF-16 String preservation, @NotBlank and @Size.

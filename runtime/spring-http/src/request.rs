@@ -48,7 +48,7 @@ impl<'de> Visitor<'de> for RequestRecord<'_> {
     }
 }
 
-struct JavaInt(i32);
+pub(crate) struct JavaInt(pub(crate) i32);
 
 impl<'de> Deserialize<'de> for JavaInt {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

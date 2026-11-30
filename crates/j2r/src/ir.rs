@@ -20,7 +20,7 @@ fn validate(app: &Application) -> Result<(), &'static str> {
     location(app.location.as_ref())?;
     let routes_profile = matches!(
         app.profile.as_str(),
-        "spring-json-routes-v1" | "spring-validation-v1"
+        "spring-json-routes-v1" | "spring-validation-v1" | "spring-string-dto-v1"
     );
     if !routes_profile && (!app.http_routes.is_empty() || app.request_record.is_some()) {
         return Err("route table and request record require the JSON routes profile");
@@ -68,7 +68,9 @@ fn validate(app: &Application) -> Result<(), &'static str> {
             validate_methods(&app.methods, true, true)
         }
         ("spring-http-v1" | "spring-di-record-v1", None) => validate_http(app),
-        ("spring-json-routes-v1" | "spring-validation-v1", None) => validate_routes(app),
+        ("spring-json-routes-v1" | "spring-validation-v1" | "spring-string-dto-v1", None) => {
+            validate_routes(app)
+        }
         ("console-v1", Some(main)) if app.methods.is_empty() => {
             location(main.location.as_ref())?;
             for line in &main.lines {
@@ -199,10 +201,14 @@ fn validate_di_declarations(app: &Application, controller: &str) -> Result<(), &
         return Err("invalid controller or response record declaration");
     }
     validate_methods(std::slice::from_ref(method), false, true)?;
-    validate_record(record, false)
+    validate_record(record, false, app.profile == "spring-string-dto-v1")
 }
 
-fn validate_record(record: &RecordDecl, constraints_allowed: bool) -> Result<(), &'static str> {
+fn validate_record(
+    record: &RecordDecl,
+    constraints_allowed: bool,
+    strings_allowed: bool,
+) -> Result<(), &'static str> {
     location(record.location.as_ref())?;
     if record.qualified_name.split('.').any(str::is_empty) || record.components.is_empty() {
         return Err("missing record declaration or components");
@@ -213,8 +219,32 @@ fn validate_record(record: &RecordDecl, constraints_allowed: bool) -> Result<(),
         if component.name.is_empty() || !names.insert(&component.name) {
             return Err("missing or duplicate record component name");
         }
-        if !constraints_allowed && !component.constraints.is_empty() {
+        let kind = record_component::Kind::try_from(component.kind)
+            .map_err(|_| "unsupported DTO component type")?;
+        if !strings_allowed && kind != record_component::Kind::Int {
+            return Err("String components require the String DTO profile");
+        }
+        if kind == record_component::Kind::String && !component.constraints.is_empty()
+            || kind == record_component::Kind::Int && !component.string_constraints.is_empty()
+        {
+            return Err("constraint does not match its DTO component type");
+        }
+        if !constraints_allowed
+            && (!component.constraints.is_empty() || !component.string_constraints.is_empty())
+        {
             return Err("request constraints require the validation profile");
+        }
+        for constraint in &component.string_constraints {
+            location(constraint.location.as_ref())?;
+            match string_constraint::Kind::try_from(constraint.kind) {
+                Ok(string_constraint::Kind::NotBlank)
+                    if constraint.min.is_none() && constraint.max.is_none() => {}
+                Ok(string_constraint::Kind::Size) => match (constraint.min, constraint.max) {
+                    (Some(min), Some(max)) if min <= max && max <= i32::MAX as u32 => {}
+                    _ => return Err("invalid String Size bounds"),
+                },
+                _ => return Err("unsupported String constraint metadata"),
+            }
         }
         for constraint in &component.constraints {
             location(constraint.location.as_ref())?;
@@ -231,7 +261,16 @@ fn validate_record(record: &RecordDecl, constraints_allowed: bool) -> Result<(),
 
 fn validate_routes(app: &Application) -> Result<(), &'static str> {
     validate_spring_dependency(app)?;
-    let validation_profile = app.profile == "spring-validation-v1";
+    let strings = app.profile == "spring-string-dto-v1";
+    let validation_profile = app.profile == "spring-validation-v1"
+        || strings
+            && (app.http_routes.iter().any(|route| route.validate_body)
+                || app.request_record.as_ref().is_some_and(|record| {
+                    record.components.iter().any(|component| {
+                        !component.constraints.is_empty()
+                            || !component.string_constraints.is_empty()
+                    })
+                }));
     if validation_profile {
         for coordinate in [
             "org.springframework.boot:spring-boot-starter-validation:3.5.8",
@@ -253,7 +292,7 @@ fn validate_routes(app: &Application) -> Result<(), &'static str> {
         return Err("route and handler counts differ");
     }
     if let Some(record) = &app.request_record {
-        validate_record(record, validation_profile)?;
+        validate_record(record, validation_profile, strings)?;
         let service = app.service_binding.as_ref().unwrap();
         if [
             &app.class_name,
@@ -305,17 +344,113 @@ fn validate_routes(app: &Application) -> Result<(), &'static str> {
         if !identities.insert(identity) {
             return Err("duplicate HTTP mapping");
         }
-        validate_record_arguments(
-            &route.record_arguments,
-            app.response_record.as_ref().unwrap(),
-            parameters,
-            request_components,
-        )?;
+        if strings {
+            let request = if route.verb == http_route::Verb::Post as i32 {
+                app.request_record.as_ref()
+            } else {
+                None
+            };
+            validate_typed_arguments(
+                &route.record_arguments,
+                app.response_record.as_ref().unwrap(),
+                parameters,
+                request,
+            )?;
+        } else {
+            validate_record_arguments(
+                &route.record_arguments,
+                app.response_record.as_ref().unwrap(),
+                parameters,
+                request_components,
+            )?;
+        }
     }
     if !post && app.request_record.is_some() {
         return Err("request record requires a POST route");
     }
     Ok(())
+}
+
+fn validate_typed_arguments(
+    arguments: &[Expr],
+    record: &RecordDecl,
+    parameters: usize,
+    request: Option<&RecordDecl>,
+) -> Result<(), &'static str> {
+    if arguments.len() != record.components.len() {
+        return Err("record constructor arity does not match its components");
+    }
+    for (argument, component) in arguments.iter().zip(&record.components) {
+        if dto_expression_type(argument, parameters, request, 0)? as i32 != component.kind {
+            return Err("response expression type does not match record component");
+        }
+    }
+    Ok(())
+}
+
+fn dto_expression_type(
+    expr: &Expr,
+    parameters: usize,
+    request: Option<&RecordDecl>,
+    depth: usize,
+) -> Result<record_component::Kind, &'static str> {
+    use record_component::Kind;
+    if depth > 32 {
+        return Err("expression nesting exceeds 32 levels");
+    }
+    location(expr.location.as_ref())?;
+    match expr.value.as_ref() {
+        Some(expr::Value::Literal(_)) => Ok(Kind::Int),
+        Some(expr::Value::ParameterIndex(index)) if (*index as usize) < parameters => Ok(Kind::Int),
+        Some(expr::Value::RequestComponent(index)) => {
+            let component = request
+                .and_then(|record| record.components.get(*index as usize))
+                .ok_or("invalid typed request component index")?;
+            Kind::try_from(component.kind).map_err(|_| "unsupported DTO component type")
+        }
+        Some(expr::Value::StringLiteral(literal)) => {
+            if literal
+                .code_units
+                .iter()
+                .any(|unit| *unit > u16::MAX as u32)
+            {
+                return Err("invalid UTF-16 literal code unit");
+            }
+            Ok(Kind::String)
+        }
+        Some(expr::Value::NullLiteral(true)) => Ok(Kind::String),
+        Some(expr::Value::ServiceCall(call)) => {
+            let argument = call
+                .argument
+                .as_deref()
+                .ok_or("missing service call argument")?;
+            if dto_expression_type(argument, parameters, request, depth + 1)? != Kind::Int {
+                return Err("service call requires an int argument");
+            }
+            Ok(Kind::Int)
+        }
+        Some(expr::Value::Binary(binary)) => {
+            if !matches!(
+                binary::Operator::try_from(binary.operator),
+                Ok(binary::Operator::Add | binary::Operator::Subtract)
+            ) {
+                return Err("unsupported binary operator");
+            }
+            for operand in [binary.left.as_deref(), binary.right.as_deref()] {
+                if dto_expression_type(
+                    operand.ok_or("missing binary operand")?,
+                    parameters,
+                    request,
+                    depth + 1,
+                )? != Kind::Int
+                {
+                    return Err("integer arithmetic requires int operands");
+                }
+            }
+            Ok(Kind::Int)
+        }
+        _ => Err("unsupported typed DTO expression"),
+    }
 }
 
 fn valid_static_route(route: &str) -> bool {
@@ -603,6 +738,8 @@ mod tests {
         app.response_record = Some(RecordDecl {
             qualified_name: "example.Response".into(),
             components: vec![RecordComponent {
+                kind: record_component::Kind::Int as i32,
+                string_constraints: vec![],
                 constraints: vec![],
                 name: "price".into(),
                 location: app.location.clone(),
@@ -670,11 +807,15 @@ mod tests {
             location: app.location.clone(),
             components: vec![
                 RecordComponent {
+                    kind: record_component::Kind::Int as i32,
+                    string_constraints: vec![],
                     constraints: vec![],
                     name: "id".into(),
                     location: app.location.clone(),
                 },
                 RecordComponent {
+                    kind: record_component::Kind::Int as i32,
+                    string_constraints: vec![],
                     constraints: vec![],
                     name: "subtotal".into(),
                     location: app.location.clone(),
@@ -838,6 +979,117 @@ mod tests {
         assert_eq!(
             validate(&invalid),
             Err("missing pinned Jakarta validation dependency")
+        );
+    }
+
+    fn string_routes() -> Application {
+        let mut app = validated_routes();
+        app.profile = "spring-string-dto-v1".into();
+        app.request_record
+            .as_mut()
+            .unwrap()
+            .components
+            .push(RecordComponent {
+                name: "name".into(),
+                kind: record_component::Kind::String as i32,
+                constraints: vec![],
+                string_constraints: vec![
+                    StringConstraint {
+                        kind: string_constraint::Kind::NotBlank as i32,
+                        min: None,
+                        max: None,
+                        location: app.location.clone(),
+                    },
+                    StringConstraint {
+                        kind: string_constraint::Kind::Size as i32,
+                        min: Some(0),
+                        max: Some(2),
+                        location: app.location.clone(),
+                    },
+                ],
+                location: app.location.clone(),
+            });
+        app.response_record
+            .as_mut()
+            .unwrap()
+            .components
+            .push(RecordComponent {
+                name: "name".into(),
+                kind: record_component::Kind::String as i32,
+                constraints: vec![],
+                string_constraints: vec![],
+                location: app.location.clone(),
+            });
+        app.http_routes[0].record_arguments.push(Expr {
+            location: app.location.clone(),
+            value: Some(expr::Value::StringLiteral(Utf16Literal {
+                code_units: vec![0xd800],
+            })),
+        });
+        app.http_routes[1].record_arguments.push(Expr {
+            location: app.location.clone(),
+            value: Some(expr::Value::RequestComponent(2)),
+        });
+        app
+    }
+
+    #[test]
+    fn preserves_nullable_utf16_dto_values_and_string_constraints() {
+        let app = string_routes();
+        let decoded = Application::decode(app.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(app, decoded);
+        assert_eq!(validate(&decoded), Ok(()));
+        let mut nullable = app;
+        nullable.http_routes[0].record_arguments[1].value = Some(expr::Value::NullLiteral(true));
+        assert_eq!(validate(&nullable), Ok(()));
+    }
+
+    #[test]
+    fn rejects_mismatched_dto_expression_types_and_invalid_utf16() {
+        let app = string_routes();
+        let mut invalid = app.clone();
+        invalid.http_routes[1].record_arguments[1].value = Some(expr::Value::Literal(1));
+        assert_eq!(
+            validate(&invalid),
+            Err("response expression type does not match record component")
+        );
+        invalid = app.clone();
+        invalid.http_routes[1].record_arguments[0].value =
+            Some(expr::Value::ServiceCall(Box::new(ServiceCall {
+                argument: Some(Box::new(invalid.http_routes[1].record_arguments[1].clone())),
+            })));
+        assert_eq!(
+            validate(&invalid),
+            Err("service call requires an int argument")
+        );
+        invalid = app;
+        invalid.http_routes[0].record_arguments[1].value =
+            Some(expr::Value::StringLiteral(Utf16Literal {
+                code_units: vec![0x10000],
+            }));
+        assert_eq!(validate(&invalid), Err("invalid UTF-16 literal code unit"));
+    }
+
+    #[test]
+    fn rejects_string_constraints_on_incompatible_components() {
+        let mut app = string_routes();
+        app.request_record.as_mut().unwrap().components[2].string_constraints[1].min = Some(3);
+        assert_eq!(validate(&app), Err("invalid String Size bounds"));
+        app = string_routes();
+        let constraint =
+            app.request_record.as_ref().unwrap().components[2].string_constraints[0].clone();
+        app.request_record.as_mut().unwrap().components[0]
+            .string_constraints
+            .push(constraint);
+        assert_eq!(
+            validate(&app),
+            Err("constraint does not match its DTO component type")
+        );
+        app = string_routes();
+        app.profile = "spring-validation-v1".into();
+        assert_eq!(
+            validate(&app),
+            Err("String components require the String DTO profile")
         );
     }
 

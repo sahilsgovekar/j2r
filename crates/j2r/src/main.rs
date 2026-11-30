@@ -74,6 +74,11 @@ fn build(project: &Path, output: &Path, jar: &Path) -> Result<(), String> {
             include_str!("../../../runtime/spring-http/src/request.rs"),
         )
         .map_err(io_error)?;
+        fs::write(
+            generated.join("src/dto.rs"),
+            include_str!("../../../runtime/spring-http/src/dto.rs"),
+        )
+        .map_err(io_error)?;
         cargo.arg("--locked");
         include_str!("../../../runtime/spring-http/Cargo.toml")
     } else {

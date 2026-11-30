@@ -53,3 +53,9 @@ The JSON requests and multiple-route milestone passed local acceptance. Both the
 Lock the Spring Boot 3.5.8 validation graph. Bind @Valid, @Min, @Max and @Positive through JDT and reject unsupported constraint attributes and annotations with source locations. Verify missing/null defaults, coercion order, inclusive bounds, positive values and route-specific validation against Spring Boot. Preserve previous profiles and document the input and error contract.
 
 The Jakarta request validation milestone passed local acceptance. The native service matched Spring Boot for constraint boundaries, JSON conversion order, per-route activation and unsupported-constraint diagnostics. Broader DTO types and validation constraints remain follow-up work.
+
+### String and nullable DTO milestone
+
+Add String components in request/response records, direct component copies and String/null literals in response construction. Preserve default Jackson null serialization and validate strings with @NotBlank and @Size. Compare missing/null inputs, escapes, Unicode/emoji, whitespace and UTF-16 size bounds with Spring Boot. Keep the numeric service and previous profiles working, and reject unsupported String operations or constraint forms at source.
+
+The String and nullable DTO milestone passed local acceptance. Typed request/response records, UTF-16 preservation, null inclusion, scalar coercion, NotBlank and Size matched the Java reference. String methods, concatenation and additional reference types remain later language/profile work.

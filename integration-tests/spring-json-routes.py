@@ -107,7 +107,7 @@ def main():
         controller.write_text(controller_original.replace("PostMapping", "PutMapping"))
         rejected(edited, work / "unsupported-mapping", "J2R-E201", "GetMapping")
         controller.write_text(controller_original)
-        request.write_text(request_original.replace("int fee", "int fee, String note"))
+        request.write_text(request_original.replace("int fee", "int fee, boolean note"))
         rejected(edited, work / "unsupported-component", "J2R-E201", "plain int record component")
         request.write_text(request_original)
         start = controller_original.index("    @PostMapping")

@@ -125,3 +125,18 @@ flowchart LR
     E -->|Valid| H[Controller and injected service]
     E -->|Invalid| I[Spring-compatible 400 JSON]
 ```
+
+## Typed nullable String records
+
+The DTO boundary will carry a component kind and typed String constraints. Generated handlers use nullable Java String values backed by UTF-16 code units and preserve those values through record construction. Request decoding precedes route-specific validation. Size checks count Java UTF-16 units and NotBlank follows the pinned validation provider. The JSON adapter maps nullable values using Jackson's default field inclusion behavior.
+
+```mermaid
+flowchart LR
+    A[Bound Java record types] --> B[Typed component and constraint IR]
+    C[JSON request] --> D[Typed decoding with nullable UTF-16 strings]
+    B --> D
+    D --> E[NotBlank and UTF-16 Size checks]
+    E --> F[Generated controller and service]
+    F --> G[Response fields including nulls]
+    G --> H[Java/native HTTP comparison]
+```

@@ -1,3 +1,4 @@
+pub mod dto;
 mod request;
 
 use axum::{
@@ -18,8 +19,8 @@ pub async fn serve(
     serve_app(with_errors(Router::new().route(route, get_route(evaluate)))).await
 }
 
-pub fn get_route(
-    evaluate: impl Fn(i32) -> serde_json::Value + Copy + Send + Sync + 'static,
+pub fn get_route<R: serde::Serialize + Send + 'static>(
+    evaluate: impl Fn(i32) -> R + Copy + Send + Sync + 'static,
 ) -> MethodRouter {
     get(
         move |OriginalUri(uri): OriginalUri, path: Result<Path<String>, PathRejection>| async move {
@@ -43,6 +44,30 @@ pub fn validated_post_route(
     validate: impl Fn(&[i32]) -> bool + Copy + Send + Sync + 'static,
     evaluate: impl Fn(Vec<i32>) -> serde_json::Value + Copy + Send + Sync + 'static,
 ) -> MethodRouter {
+    json_post_route(
+        move |bytes| request::decode(bytes, components),
+        move |values: &Vec<i32>| validate(values),
+        evaluate,
+    )
+}
+
+pub fn typed_post_route<R: serde::Serialize + Send + 'static>(
+    fields: &'static [dto::Field],
+    validate: impl Fn(&[dto::Value]) -> bool + Copy + Send + Sync + 'static,
+    evaluate: impl Fn(Vec<dto::Value>) -> R + Copy + Send + Sync + 'static,
+) -> MethodRouter {
+    json_post_route(
+        move |bytes| dto::decode(bytes, fields),
+        move |values: &Vec<dto::Value>| validate(values),
+        evaluate,
+    )
+}
+
+fn json_post_route<I: Send + 'static, R: serde::Serialize + Send + 'static>(
+    decode: impl Fn(&[u8]) -> Result<I, serde_json::Error> + Copy + Send + Sync + 'static,
+    validate: impl Fn(&I) -> bool + Copy + Send + Sync + 'static,
+    evaluate: impl Fn(I) -> R + Copy + Send + Sync + 'static,
+) -> MethodRouter {
     post(move |request: Request| async move {
         let path = request.uri().path().to_owned();
         let content_type = request
@@ -60,7 +85,7 @@ pub fn validated_post_route(
             Ok(bytes) => bytes,
             Err(_) => return error(StatusCode::BAD_REQUEST, &path),
         };
-        match request::decode(&bytes, components) {
+        match decode(&bytes) {
             Ok(values) if validate(&values) => Json(evaluate(values)).into_response(),
             _ => error(StatusCode::BAD_REQUEST, &path),
         }

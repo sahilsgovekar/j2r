@@ -26,3 +26,4 @@ jobs:
       - run: python3 integration-tests/spring-di-record.py
       - run: python3 integration-tests/spring-json-routes.py
       - run: python3 integration-tests/spring-validation.py
+      - run: python3 integration-tests/spring-string-dto.py

@@ -202,3 +202,34 @@ Source mutations reorder and rename request components, change constraint values
 | Documented build under `build/spring-validation-demo` | Produced validated IR for three routes and the native server. It returned 200 for the valid example, 400 for a zero ID on the @Valid route, and 200 for an empty object on the raw route with only J2R_ADDR in its environment. |
 
 Verification ran on macOS arm64. System-library inspection found no JVM dependency in the executable. The Ubuntu workflow includes the new suite and has yet to run remotely. The profile covers default-group validation on plain int request components with the default Boot JSON error shape.
+
+## 37. String and nullable DTO design
+
+Extend the JSON record boundary with explicitly typed int and nullable String components. Preserve Java String values as UTF-16 code units so validation length follows Java even for supplementary characters. Bind @NotBlank and @Size through JDT and retain per-route @Valid activation. Check the pinned Jackson and Hibernate Validator behavior for scalar coercions, missing/null fields, escapes and whitespace before choosing the native JSON mapping.
+
+## 38. Typed strings and UTF-16 runtime
+
+Added component kinds, UTF-16 literals and typed String constraints to the Protobuf contract. The frontend binds String accessors and accepts String/null literals in response construction. The backend checks every response expression against the target component type and rejects String values in numeric arithmetic or service calls.
+
+The runtime stores Strings as UTF-16 units. A RawValue-backed JSON adapter preserves escaped unpaired surrogates and scalar token spelling without converting Java Strings to Rust Unicode scalar strings. Generated records implement serialization directly so surrogate values survive through output. The typed decoder shares the established integer deserializer and the HTTP decoding/validation pipeline. Hibernate Validator bytecode and reference requests confirmed NotBlank uses trim's U+0020 cutoff, and Size uses UTF-16 length.
+
+## 39. String differential coverage
+
+Added comparisons for missing/null fields, null inclusion, ASCII controls, Unicode spaces, combining characters, emoji boundaries, unpaired surrogates, JSON escapes, numeric/boolean coercion and duplicate fields. A changed fixture reorders and renames fields, changes Size bounds, adds a surrogate-containing Java literal and changes service arithmetic. A web-only fixture checks nullable String DTOs without a validation provider. Negative cases cover invalid Size bounds/attributes, incompatible constraints and unsupported String methods and concatenation.
+
+The former unsupported-component regression used a String field. String fields are now supported, so that negative fixture now uses a boolean component to retain its unsupported-type check.
+
+## 40. String and nullable DTO acceptance results
+
+| Command | Local result |
+| --- | --- |
+| `mvn -B -f frontend/j2r-frontend/pom.xml package` | All 7 Java tests passed and the frontend was rebuilt. |
+| Both Rust formatting checks | Passed. |
+| `cargo test --workspace --locked` | All 14 compiler tests passed, including nullable UTF-16 round-trip, typed expression checks, invalid code units and String constraint metadata. |
+| `cargo test --offline --locked --manifest-path runtime/spring-http/Cargo.toml` | All 6 tests passed, including scalar spelling, unpaired surrogates, nulls and pinned NotBlank/UTF-16 Size behavior. |
+| `python3 integration-tests/spring-string-dto.py` | All 52 HTTP comparisons matched Spring Boot. All 6 unsupported String/constraint cases produced source-located diagnostics before publishing IR or a release. |
+| Earlier validation, JSON, DI and single-route HTTP suites | All 58, 51, 15 and 14 comparisons passed respectively, along with their rejection cases. |
+| Calculator, HelloWorld, static calls, multi-file and Spring classpath suites | All passed. |
+| Documented build under `build/spring-string-dto-demo` | Produced validated IR for three routes and the native server. With only J2R_ADDR supplied in its environment, a valid request returned 200 and {"id":4,"price":13,"name":"Ada","note":null}, while an ASCII-blank name returned 400. |
+
+Verification ran on macOS arm64. The executable links only system libraries. The Ubuntu workflow includes the new suite and has yet to run remotely. String support covers nullable DTO fields, direct accessor copies, ordinary literals and nulls under the declared profile.
