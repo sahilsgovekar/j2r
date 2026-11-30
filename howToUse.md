@@ -118,3 +118,19 @@ J2R_ADDR=127.0.0.1:8080 ./build/spring-http-demo/release/j2r-native
 From another terminal, `curl -i -H 'Accept: application/json' http://127.0.0.1:8080/prices/4` returns HTTP 200 with the JSON body `5`. The native server defaults to `127.0.0.1:8080`. Stop it with Ctrl+C. See [the Spring HTTP profile](COMPATIBILITY.md#spring-http-profile-spring-http-v1) for the source and HTTP contract.
 
 Run `python3 integration-tests/spring-http.py` to compare generated HTTP responses with the actual Spring Boot service. The harness uses ephemeral loopback ports and a temporary output directory.
+
+## Run a service-injected controller with a record response
+
+The fixture in `examples/spring-di-record` injects `PricingService` through its `Pricing` interface. The controller returns `new PriceResponse(id, pricing.price(id))`. Use the Spring HTTP setup above to populate the Maven and Cargo caches, then build into a fresh output directory.
+
+```sh
+mvn -B -f frontend/j2r-frontend/pom.xml package
+mkdir -p build
+cargo run --locked -p j2r -- build examples/spring-di-record build/spring-di-record-demo \
+  frontend/j2r-frontend/target/j2r-frontend-0.1.0.jar
+J2R_ADDR=127.0.0.1:8080 ./build/spring-di-record-demo/release/j2r-native
+```
+
+In another terminal, run `curl -i -H 'Accept: application/json' http://127.0.0.1:8080/prices/4`. The response is HTTP 200 with the JSON object `{"id":4,"price":5}`. Generated Rust is under `build/spring-di-record-demo/generated-rust/src/main.rs`. Stop the server with Ctrl+C.
+
+Run `python3 integration-tests/spring-di-record.py` to compare the Java and native servers. The harness also changes the service arithmetic and record fields and checks missing and ambiguous constructor bindings. See [the compatibility profile](COMPATIBILITY.md#constructor-injection-and-record-profile-spring-di-record-v1) for the supported source shapes.

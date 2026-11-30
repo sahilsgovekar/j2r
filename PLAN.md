@@ -35,3 +35,9 @@ Resolve repository parents, imported BOMs, and transitives offline. Require the 
 ### Spring HTTP acceptance gate
 
 Use the locked Spring Boot starter-web graph to bind one explicit JSON GET route in Java and generate a JVM-free Axum server. Compare HTTP status, content type and bodies with Spring Boot for ordinary values, integer boundaries, invalid arguments and missing routes. Normalize only the error timestamp after checking its format. Verify source-derived output with a changed route and expression, and require source-located rejection of unsupported binding syntax.
+
+### Constructor injection and JSON record milestone
+
+Accept one controller, one stateless service bean, an optional service interface and one record with int components. Resolve the constructor dependency and invoked service method by JDT binding. Generate native construction and record JSON mapping. Preserve the single-route profile. Compare normal and overflow responses and the existing 400/404 contract against Spring Boot, mutate service logic and record fields to verify source-derived behavior, and require source-located errors for missing and ambiguous beans.
+
+The constructor injection and JSON record milestone passed local acceptance. The service interface and concrete dependency forms both matched the Java reference. Follow-up work can expand the framework profile with request DTOs, validation and multiple routes before persistence.

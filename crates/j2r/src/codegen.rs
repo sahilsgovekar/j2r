@@ -5,11 +5,62 @@ use quote::{format_ident, quote};
 pub fn emit(app: &Application) -> TokenStream {
     if let Some(endpoint) = &app.http_endpoint {
         let route = &endpoint.route;
+        if let Some(service) = &app.service_binding {
+            let service_result = expression(
+                service
+                    .method
+                    .as_ref()
+                    .unwrap()
+                    .int_result
+                    .as_ref()
+                    .unwrap(),
+            );
+            let record = app.response_record.as_ref().unwrap();
+            let fields: Vec<_> = (0..record.components.len())
+                .map(|index| format_ident!("field_{index}"))
+                .collect();
+            let names = record.components.iter().map(|component| &component.name);
+            let values = endpoint.record_arguments.iter().map(expression);
+            return quote! {
+                #[derive(Clone, Copy)]
+                struct Service;
+
+                impl Service {
+                    fn evaluate(&self, arg_0: i32) -> i32 { #service_result }
+                }
+
+                struct ResponseRecord { #(#fields: i32),* }
+
+                impl From<ResponseRecord> for serde_json::Value {
+                    fn from(record: ResponseRecord) -> Self {
+                        let mut object = serde_json::Map::new();
+                        #(object.insert(#names.to_owned(), serde_json::Value::from(record.#fields));)*
+                        serde_json::Value::Object(object)
+                    }
+                }
+
+                #[derive(Clone, Copy)]
+                struct Controller { service: Service }
+
+                impl Controller {
+                    fn handle(&self, arg_0: i32) -> ResponseRecord {
+                        ResponseRecord { #(#fields: #values),* }
+                    }
+                }
+
+                #[tokio::main]
+                async fn main() -> std::io::Result<()> {
+                    let service = Service;
+                    let controller = Controller { service };
+                    j2r_native::serve(#route, move |arg_0: i32| controller.handle(arg_0).into()).await
+                }
+            };
+        }
         let handler = expression(app.methods[0].int_result.as_ref().unwrap());
         return quote! {
             #[tokio::main]
             async fn main() -> std::io::Result<()> {
-                j2r_native::serve(#route, |arg_0: i32| #handler).await
+                j2r_native::serve(#route, |arg_0: i32| serde_json::Value::from(#handler)).await
             }
         };
     }
@@ -79,6 +130,10 @@ fn expression(expr: &Expr) -> TokenStream {
         Value::ParameterIndex(index) => {
             let arg = format_ident!("arg_{index}");
             quote! { #arg }
+        }
+        Value::ServiceCall(call) => {
+            let argument = expression(call.argument.as_ref().unwrap());
+            quote! { self.service.evaluate(#argument) }
         }
         Value::StaticCall(call) => {
             let target = format_ident!("method_{}", call.method_index.unwrap());

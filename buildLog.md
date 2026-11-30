@@ -111,3 +111,32 @@ Captured Spring Boot reference responses before implementing error rendering. Th
 ## 24. Spring HTTP acceptance results
 
 Maven packaging passed 7 Java tests. The compiler passed 5 Rust tests, the HTTP runtime passed its conversion test, and both Rust formatting checks passed. The Calculator, HelloWorld, static calls, multi-file and Spring classpath integration suites passed. The new HTTP suite started the actual Spring Boot reference and native Axum process on separate ephemeral ports. All 14 GET comparisons matched status, content type and body under the documented contract. Errors used matching JSON fields after checking and removing the variable timestamps. Changing the controller path and arithmetic changed both servers' results. A mismatched path variable emitted J2R-E201 and produced no release. The generated macOS binary was inspected with otool and links only system libraries. The updated Ubuntu CI workflow has yet to run remotely.
+
+## 25. Constructor injection and record response design
+
+This increment adds a separate spring-di-record-v1 profile. One constructor-injected, stateless service supplies pure integer behavior and the controller constructs a record response. The optional service interface gives the compiler a concrete way to distinguish unique, missing and ambiguous bean candidates. The IR will preserve the selected binding, service body, record components and constructor argument expressions. This permits explicit native wiring and validates the new boundary without introducing managed-object lifetime behavior.
+
+## 26. Bean selection and response lowering
+
+Added explicit service binding, record component and service-call Protobuf messages. JDT verifies the private final field assignment, finds assignment-compatible @Service candidates, checks the resolved interface override, and verifies the canonical response constructor. The Rust validator checks binding owners, method and constructor arity, component names, locations and the permitted service-call context. The generated program constructs native service and controller structs once. Its handler evaluates the record arguments and maps the declared Java component names to JSON values.
+
+## 27. Differential coverage for DI and record JSON
+
+The fixture uses a Pricing interface, a single @Service implementation, a constructor-injected controller and a two-int response record. The HTTP harness compares decoded JSON objects so property order has no significance, while verifying field names and exact integer values. It preserves status and content-type comparisons and checks timestamp format before removing only the variable timestamp in error responses. Mutated source changes the service arithmetic, response component names and arity, route path and service-call argument. A second reference run covers direct concrete-type injection. Negative builds cover missing and ambiguous beans, a custom record accessor and manual service construction.
+
+## 28. Constructor injection and record acceptance results
+
+Local macOS verification completed with the following commands.
+
+| Command | Result |
+| --- | --- |
+| `mvn -B -f frontend/j2r-frontend/pom.xml package` | All 7 Java tests passed and the frontend JAR was rebuilt. |
+| `cargo fmt --all -- --check` and the HTTP runtime formatting check | Passed. |
+| `cargo test --workspace --locked` | All 7 compiler tests passed, including record round-trip, constructor arity and invalid service-call context checks. |
+| `cargo test --offline --locked --manifest-path runtime/spring-http/Cargo.toml` | The path conversion test passed. |
+| `python3 integration-tests/spring-di-record.py` | All 15 new HTTP cases matched the real Spring Boot reference on status, content type and JSON values. Missing and ambiguous bean candidates produced J2R-E401 and J2R-E402. Custom record accessors and manual service construction produced source-located J2R-E201 diagnostics before artifact publication. |
+| `python3 integration-tests/spring-http.py` | All 14 existing HTTP comparisons and its negative case passed. |
+| Existing Calculator, HelloWorld, static calls, multi-file and Spring classpath scripts | All passed. |
+| Documented build under `build/spring-di-record-demo` | Produced validated IR, generated Rust and the native server. It returned HTTP 200 and `{"id":4,"price":5}` with only J2R_ADDR supplied in its environment. |
+
+The generated macOS executable links only system libraries. The updated Ubuntu CI workflow has yet to run remotely. The profile is limited to a single stateless service and a plain all-int record, with the HTTP restrictions documented in COMPATIBILITY.md.

@@ -73,7 +73,10 @@ def compare(java_port, native_port, cases):
         assert java_status == native_status == status, (path, java_status, native_status)
         assert java_type == native_type == "application/json", (path, java_type, native_type)
         if status == 200:
-            assert java_body == native_body == str(expected).encode(), (path, java_body, native_body)
+            if isinstance(expected, dict):
+                assert json.loads(java_body) == json.loads(native_body) == expected, (path, java_body, native_body)
+            else:
+                assert java_body == native_body == str(expected).encode(), (path, java_body, native_body)
         else:
             assert normalized_error(java_body) == normalized_error(native_body) == {
                 "status": status,

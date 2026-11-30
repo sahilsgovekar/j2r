@@ -18,7 +18,11 @@ fn validate(app: &Application) -> Result<(), &'static str> {
         return Err("missing class name");
     }
     location(app.location.as_ref())?;
-    let spring = app.profile == "spring-http-v1";
+    let record_profile = app.profile == "spring-di-record-v1";
+    if !record_profile && (app.service_binding.is_some() || app.response_record.is_some()) {
+        return Err("service and record metadata require the DI record profile");
+    }
+    let spring = app.profile == "spring-http-v1" || record_profile;
     if !spring && app.http_endpoint.is_some() {
         return Err("HTTP endpoint requires the Spring profile");
     }
@@ -53,7 +57,7 @@ fn validate(app: &Application) -> Result<(), &'static str> {
         ("project-int-v1", None) if !app.methods.is_empty() => {
             validate_methods(&app.methods, true, true)
         }
-        ("spring-http-v1", None) => validate_http(app),
+        ("spring-http-v1" | "spring-di-record-v1", None) => validate_http(app),
         ("console-v1", Some(main)) if app.methods.is_empty() => {
             location(main.location.as_ref())?;
             for line in &main.lines {
@@ -89,7 +93,71 @@ fn validate_http(app: &Application) -> Result<(), &'static str> {
     if handler.int_parameters.len() != 1 || handler.declaring_class == app.class_name {
         return Err("expected one int parameter in a separate controller");
     }
+    if app.profile == "spring-di-record-v1" {
+        return validate_di(app, handler, endpoint);
+    }
+    if !endpoint.record_arguments.is_empty() {
+        return Err("record arguments require the DI record profile");
+    }
     validate_methods(&app.methods, false, true)
+}
+
+fn validate_di(
+    app: &Application,
+    handler: &Method,
+    endpoint: &HttpEndpoint,
+) -> Result<(), &'static str> {
+    let service = app
+        .service_binding
+        .as_ref()
+        .ok_or("missing injected service")?;
+    let record = app
+        .response_record
+        .as_ref()
+        .ok_or("missing response record")?;
+    let method = service.method.as_ref().ok_or("missing service method")?;
+    location(service.location.as_ref())?;
+    location(record.location.as_ref())?;
+    location(handler.location.as_ref())?;
+    if service.field_name.is_empty()
+        || service.dependency_type.split('.').any(str::is_empty)
+        || service.service_class.split('.').any(str::is_empty)
+        || method.declaring_class != service.service_class
+        || method.int_parameters.len() != 1
+    {
+        return Err("invalid injected service declaration");
+    }
+    let owners = [
+        &app.class_name,
+        &handler.declaring_class,
+        &service.service_class,
+        &record.qualified_name,
+    ];
+    if owners
+        .iter()
+        .any(|owner| owner.split('.').any(str::is_empty))
+        || owners.iter().collect::<HashSet<_>>().len() != owners.len()
+        || handler.name.is_empty()
+        || handler.int_parameters[0].is_empty()
+        || handler.int_result.is_some()
+    {
+        return Err("invalid controller or response record declaration");
+    }
+    validate_methods(std::slice::from_ref(method), false, true)?;
+    if record.components.is_empty() || record.components.len() != endpoint.record_arguments.len() {
+        return Err("record constructor arity does not match its components");
+    }
+    let mut names = HashSet::new();
+    for component in &record.components {
+        location(component.location.as_ref())?;
+        if component.name.is_empty() || !names.insert(&component.name) {
+            return Err("missing or duplicate record component name");
+        }
+    }
+    for argument in &endpoint.record_arguments {
+        expression(Some(argument), 1, &[], true, 0)?;
+    }
+    Ok(())
 }
 
 fn valid_route(route: &str) -> bool {
@@ -149,7 +217,7 @@ fn validate_methods(
         }
         location(method.location.as_ref())?;
         let targets = if allow_calls { &methods[..index] } else { &[] };
-        expression(method.int_result.as_ref(), arity, targets, 0)?;
+        expression(method.int_result.as_ref(), arity, targets, false, 0)?;
     }
     Ok(())
 }
@@ -165,6 +233,7 @@ fn expression(
     expr: Option<&Expr>,
     parameters: usize,
     targets: &[Method],
+    service: bool,
     depth: usize,
 ) -> Result<(), &'static str> {
     if depth > 32 {
@@ -180,8 +249,30 @@ fn expression(
                 Ok(binary::Operator::Add | binary::Operator::Subtract) => {}
                 _ => return Err("unsupported binary operator"),
             }
-            expression(binary.left.as_deref(), parameters, targets, depth + 1)?;
-            expression(binary.right.as_deref(), parameters, targets, depth + 1)
+            expression(
+                binary.left.as_deref(),
+                parameters,
+                targets,
+                service,
+                depth + 1,
+            )?;
+            expression(
+                binary.right.as_deref(),
+                parameters,
+                targets,
+                service,
+                depth + 1,
+            )
+        }
+        Some(expr::Value::ServiceCall(call)) if service => expression(
+            call.argument.as_deref(),
+            parameters,
+            targets,
+            service,
+            depth + 1,
+        ),
+        Some(expr::Value::ServiceCall(_)) => {
+            Err("service call requires the injected controller context")
         }
         Some(expr::Value::StaticCall(call)) => {
             let target = call
@@ -192,7 +283,7 @@ fn expression(
                 return Err("static call argument count does not match target");
             }
             for argument in &call.arguments {
-                expression(Some(argument), parameters, targets, depth + 1)?;
+                expression(Some(argument), parameters, targets, service, depth + 1)?;
             }
             Ok(())
         }
@@ -218,6 +309,8 @@ mod tests {
             location: Some(at.clone()),
             console_main: None,
             http_endpoint: None,
+            service_binding: None,
+            response_record: None,
             dependencies: vec![],
             methods: vec![Method {
                 name: "identity".into(),
@@ -272,6 +365,7 @@ mod tests {
             scope: "compile".into(),
         });
         app.http_endpoint = Some(HttpEndpoint {
+            record_arguments: vec![],
             route: "/prices/{id}".into(),
             location: app.location.clone(),
         });
@@ -283,6 +377,113 @@ mod tests {
         assert_eq!(
             validate(&app),
             Err("expected one int parameter in a separate controller")
+        );
+    }
+
+    fn injected_record() -> Application {
+        let mut app = indexed(0);
+        app.profile = "spring-di-record-v1".into();
+        app.methods[0].declaring_class = "example.Controller".into();
+        let mut service_method = app.methods[0].clone();
+        service_method.declaring_class = "example.Service".into();
+        let argument = app.methods[0].int_result.take().unwrap();
+        app.dependencies.push(MavenArtifact {
+            coordinate: "org.springframework.boot:spring-boot-starter-web:3.5.8".into(),
+            sha256: "a".repeat(64),
+            scope: "compile".into(),
+        });
+        app.http_endpoint = Some(HttpEndpoint {
+            route: "/prices/{id}".into(),
+            location: app.location.clone(),
+            record_arguments: vec![Expr {
+                location: app.location.clone(),
+                value: Some(expr::Value::ServiceCall(Box::new(ServiceCall {
+                    argument: Some(Box::new(argument)),
+                }))),
+            }],
+        });
+        app.service_binding = Some(ServiceBinding {
+            field_name: "pricing".into(),
+            dependency_type: "example.Pricing".into(),
+            service_class: "example.Service".into(),
+            method: Some(service_method),
+            location: app.location.clone(),
+        });
+        app.response_record = Some(RecordDecl {
+            qualified_name: "example.Response".into(),
+            components: vec![RecordComponent {
+                name: "price".into(),
+                location: app.location.clone(),
+            }],
+            location: app.location.clone(),
+        });
+        app
+    }
+
+    #[test]
+    fn validates_record_binding_round_trip_and_constructor_arity() {
+        let app = injected_record();
+        let decoded = Application::decode(app.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(validate(&decoded), Ok(()));
+        assert_eq!(app, decoded);
+        let mut malformed = app.clone();
+        malformed.service_binding.as_mut().unwrap().service_class = "example.Other".into();
+        assert_eq!(
+            validate(&malformed),
+            Err("invalid injected service declaration")
+        );
+        malformed = app.clone();
+        malformed
+            .http_endpoint
+            .as_mut()
+            .unwrap()
+            .record_arguments
+            .clear();
+        assert_eq!(
+            validate(&malformed),
+            Err("record constructor arity does not match its components")
+        );
+        malformed = app;
+        let component = malformed.response_record.as_ref().unwrap().components[0].clone();
+        malformed
+            .response_record
+            .as_mut()
+            .unwrap()
+            .components
+            .push(component);
+        let argument = malformed.http_endpoint.as_ref().unwrap().record_arguments[0].clone();
+        malformed
+            .http_endpoint
+            .as_mut()
+            .unwrap()
+            .record_arguments
+            .push(argument);
+        assert_eq!(
+            validate(&malformed),
+            Err("missing or duplicate record component name")
+        );
+    }
+
+    #[test]
+    fn rejects_service_calls_outside_the_injected_controller() {
+        let mut app = injected_record();
+        let call = app.http_endpoint.as_ref().unwrap().record_arguments[0].clone();
+        app.service_binding
+            .as_mut()
+            .unwrap()
+            .method
+            .as_mut()
+            .unwrap()
+            .int_result = Some(call.clone());
+        assert_eq!(
+            validate(&app),
+            Err("service call requires the injected controller context")
+        );
+        let mut calculator = indexed(0);
+        calculator.methods[0].int_result = Some(call);
+        assert_eq!(
+            validate(&calculator),
+            Err("service call requires the injected controller context")
         );
     }
 

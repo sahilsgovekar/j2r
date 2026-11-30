@@ -23,18 +23,19 @@ final class SpringHttp {
     }
 
     static Application extract(Project project, List<Analyzer> sources) throws IOException {
-        var boot = sources.stream().filter(Analyzer::hasSpringBootMarker).findFirst();
-        if (sources.size() != 2 || boot.isEmpty()) {
-            throw Project.invalid("spring-http-v1 requires one boot class and one controller in two source files",
-                "src/main/java");
+        var boot = sources.stream().filter(Analyzer::hasSpringBootMarker).toList();
+        if (boot.size() != 1) {
+            throw Project.invalid("expected exactly one Spring Boot application", "src/main/java");
         }
-        var appAnalyzer = boot.get();
-        var controllerAnalyzer = sources.stream().filter(source -> source != appAnalyzer).findFirst().orElseThrow();
+        var appAnalyzer = boot.getFirst();
         var app = appAnalyzer.checkedClass(BOOT);
-        var controller = controllerAnalyzer.checkedClass(CONTROLLER);
         var appPackage = app.resolveBinding().getPackage();
-        if (appPackage.isUnnamed() || !appPackage.getName().equals(controller.resolveBinding().getPackage().getName())) {
-            throw controllerAnalyzer.unsupported(controller, "controller must be in the application package");
+        for (var analyzer : sources) {
+            var declaration = analyzer.checkedDeclaration();
+            if (appPackage.isUnnamed()
+                    || !appPackage.getName().equals(declaration.resolveBinding().getPackage().getName())) {
+                throw analyzer.unsupported(declaration, "types must be in the application package");
+            }
         }
         try (var stream = SpringHttp.class.getResourceAsStream("/spring-http-profile/j2r-maven.lock")) {
             if (stream == null) throw new IOException("missing Spring HTTP profile classpath");
@@ -45,6 +46,11 @@ final class SpringHttp {
             }
         }
         checkBoot(appAnalyzer, app);
+        if (sources.size() != 2) {
+            return SpringDi.extract(project, sources, appAnalyzer, app);
+        }
+        var controllerAnalyzer = sources.stream().filter(source -> source != appAnalyzer).findFirst().orElseThrow();
+        var controller = controllerAnalyzer.checkedClass(CONTROLLER);
         return endpoint(project, appAnalyzer.application(app), controllerAnalyzer, controller);
     }
 
@@ -85,18 +91,19 @@ final class SpringHttp {
         }
     }
 
-    private static Application endpoint(Project project, Application.Builder app, Analyzer analyzer,
-            TypeDeclaration controller) {
-        var handler = singleMethod(analyzer, controller, "GET route");
+    record Handler(MethodDeclaration method, IVariableBinding parameter,
+            ReturnStatement result, NormalAnnotation mapping, String route) {}
+
+    static Handler handler(Analyzer analyzer, MethodDeclaration handler, boolean intReturn) {
         if (handler.isConstructor() || handler.modifiers().size() != 2
                 || handler.getModifiers() != Modifier.PUBLIC
                 || !handler.typeParameters().isEmpty() || !handler.thrownExceptionTypes().isEmpty()
                 || handler.getReceiverType() != null || !handler.extraDimensions().isEmpty()
-                || !Analyzer.plainInt(handler.getReturnType2()) || handler.parameters().size() != 1
+                || intReturn && !Analyzer.plainInt(handler.getReturnType2()) || handler.parameters().size() != 1
                 || handler.getBody() == null || handler.getBody().statements().size() != 1
                 || !(handler.getBody().statements().getFirst() instanceof ReturnStatement result)
                 || result.getExpression() == null) {
-            throw analyzer.unsupported(handler, "expected a public GET handler returning one int expression");
+            throw analyzer.unsupported(handler, "expected a public GET handler returning one expression");
         }
         var mapping = handler.modifiers().stream()
             .filter(node -> node instanceof NormalAnnotation annotation
@@ -123,12 +130,19 @@ final class SpringHttp {
             throw analyzer.unsupported(parameter, "expected int @PathVariable matching the route placeholder");
         }
 
+        return new Handler(handler, variable, result, annotation, route);
+    }
+
+    private static Application endpoint(Project project, Application.Builder app, Analyzer analyzer,
+            TypeDeclaration controller) {
+        var route = handler(analyzer, singleMethod(analyzer, controller, "GET route"), true);
+        var handler = route.method();
         return Analyzer.addArtifacts(app, project).setProfile("spring-http-v1")
-            .setHttpEndpoint(HttpEndpoint.newBuilder().setRoute(route).setLocation(analyzer.at(annotation)))
+            .setHttpEndpoint(HttpEndpoint.newBuilder().setRoute(route.route()).setLocation(analyzer.at(route.mapping())))
             .addMethods(Method.newBuilder().setName(handler.getName().getIdentifier())
                 .setDeclaringClass(controller.resolveBinding().getQualifiedName())
-                .addIntParameters(variable.getName()).setLocation(analyzer.at(handler))
-                .setIntResult(analyzer.endpointExpression(result.getExpression(), variable)))
+                .addIntParameters(route.parameter().getName()).setLocation(analyzer.at(handler))
+                .setIntResult(analyzer.endpointExpression(route.result().getExpression(), route.parameter())))
             .build();
     }
 

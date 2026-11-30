@@ -10,7 +10,7 @@ use time::{OffsetDateTime, macros::format_description};
 
 pub async fn serve(
     route: &str,
-    evaluate: impl Fn(i32) -> i32 + Copy + Send + Sync + 'static,
+    evaluate: impl Fn(i32) -> serde_json::Value + Copy + Send + Sync + 'static,
 ) -> std::io::Result<()> {
     let app =
         Router::new()

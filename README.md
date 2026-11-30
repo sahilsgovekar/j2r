@@ -54,3 +54,5 @@ The multi-file example exercises binding-resolved calls across packages. See the
 The Spring classpath fixture verifies offline effective Maven resolution against a real Spring Boot dependency graph. See the [Maven lock workflow](howToUse.md#use-maven-parents-boms-and-transitive-dependencies).
 
 The [Spring HTTP example](howToUse.md#run-the-native-spring-http-example) compiles a single JSON GET route into an Axum server and includes Java-versus-native HTTP tests.
+
+The [constructor injection example](howToUse.md#run-a-service-injected-controller-with-a-record-response) wires a stateless service into the controller and returns a Java record as JSON.

@@ -75,3 +75,19 @@ flowchart LR
     F --> H[HTTP differential tests]
     G --> H
 ```
+
+## Constructor injection and record responses
+
+The next HTTP profile resolves one constructor dependency from a controller to a stateless service bean. A service may implement one explicit interface so binding checks can detect missing and ambiguous candidates. The compiler verifies the constructor assignment, the service method binding and the canonical record constructor. An all-int record response preserves component names and declaration order in the IR. Rust generates service and controller structs, constructs them once, and serializes the handler's record values as a JSON object.
+
+```mermaid
+flowchart LR
+    A[Controller constructor] --> B[Resolve exactly one Service candidate]
+    B --> C[Verify field assignment and service call]
+    D[Record components and canonical constructor] --> E[Response IR]
+    C --> E
+    E --> F[Generate service and controller wiring]
+    F --> G[Axum JSON response]
+    H[Java Spring Boot reference] --> I[HTTP comparison]
+    G --> I
+```

@@ -98,7 +98,7 @@ final class Analyzer {
         return checkedClass(null);
     }
 
-    TypeDeclaration checkedClass(String marker) {
+    AbstractTypeDeclaration checkedDeclaration() {
         for (Object node : unit.imports()) {
             var declaration = (ImportDeclaration) node;
             if (!projectCalls || declaration.isStatic() || declaration.isOnDemand()
@@ -108,8 +108,18 @@ final class Analyzer {
         }
         if (unit.getModule() != null
                 || unit.getPackage() != null && !unit.getPackage().annotations().isEmpty()
-                || unit.types().size() != 1 || !(unit.types().getFirst() instanceof TypeDeclaration type)) {
-            throw unsupported(unit, "expected one ordinary class without annotations");
+                || unit.types().size() != 1 || !(unit.types().getFirst() instanceof AbstractTypeDeclaration type)) {
+            throw unsupported(unit, "expected one top-level type");
+        }
+        var binding = type.resolveBinding();
+        if (binding == null || binding.isRecovered()) throw unsupported(type, "unresolved type binding");
+        return type;
+    }
+
+    TypeDeclaration checkedClass(String marker) {
+        var declaration = checkedDeclaration();
+        if (!(declaration instanceof TypeDeclaration type)) {
+            throw unsupported(declaration, "expected an ordinary class");
         }
         boolean approvedModifiers = marker == null ? onlyPublic(type.modifiers())
             : type.getModifiers() == Modifier.PUBLIC && type.modifiers().size() == 2
@@ -301,11 +311,16 @@ final class Analyzer {
     }
 
     private Method method(MethodDeclaration method, boolean staticProfile, Map<String, Integer> targets) {
+        return method(method, staticProfile, targets, false);
+    }
+
+    private Method method(MethodDeclaration method, boolean staticProfile, Map<String, Integer> targets,
+            boolean service) {
         var binding = method.resolveBinding();
         if (binding == null || binding.isRecovered() || method.isConstructor()
                 || !(staticProfile ? method.modifiers().size() == 2
                     && method.getModifiers() == (Modifier.PUBLIC | Modifier.STATIC)
-                    : onlyPublic(method.modifiers())) || !isInt(binding.getReturnType())
+                    : publicInstanceModifiers(method, service)) || !isInt(binding.getReturnType())
                 || !method.typeParameters().isEmpty() || !method.thrownExceptionTypes().isEmpty()
                 || method.getReceiverType() != null || method.getBody() == null
                 || method.getBody().statements().size() != 1
@@ -330,16 +345,31 @@ final class Analyzer {
         return ir.setIntResult(expr(result.getExpression(), keys, targets, 0)).build();
     }
 
+    Method serviceMethod(MethodDeclaration method) {
+        return method(method, false, Map.of(), true);
+    }
+
     Expr endpointExpression(Expression node, IVariableBinding parameter) {
         return expr(node, List.of(parameter.getKey()), Map.of(), 0);
     }
 
+    record InjectedCall(IVariableBinding field, IMethodBinding method) {}
+
+    Expr recordArgument(Expression node, IVariableBinding parameter, InjectedCall service) {
+        return expr(node, List.of(parameter.getKey()), Map.of(), service, 0);
+    }
+
     private Expr expr(Expression node, List<String> keys, Map<String, Integer> targets, int depth) {
+        return expr(node, keys, targets, null, depth);
+    }
+
+    private Expr expr(Expression node, List<String> keys, Map<String, Integer> targets,
+            InjectedCall service, int depth) {
         if (depth > 32) throw unsupported(node, "expression nesting exceeds 32 levels");
         if (!isInt(node.resolveTypeBinding())) throw unsupported(node, "expected an int expression");
         var ir = Expr.newBuilder().setLocation(at(node));
         if (node instanceof ParenthesizedExpression parent) {
-            return expr(parent.getExpression(), keys, targets, depth + 1).toBuilder().setLocation(at(node)).build();
+            return expr(parent.getExpression(), keys, targets, service, depth + 1).toBuilder().setLocation(at(node)).build();
         }
         if ((node instanceof NumberLiteral || node instanceof PrefixExpression prefix
                 && prefix.getOperator() == PrefixExpression.Operator.MINUS
@@ -357,9 +387,25 @@ final class Analyzer {
                 return ir.setBinary(Binary.newBuilder()
                     .setOperator(operator == InfixExpression.Operator.PLUS
                         ? Binary.Operator.ADD : Binary.Operator.SUBTRACT)
-                    .setLeft(expr(binary.getLeftOperand(), keys, targets, depth + 1))
-                    .setRight(expr(binary.getRightOperand(), keys, targets, depth + 1))).build();
+                    .setLeft(expr(binary.getLeftOperand(), keys, targets, service, depth + 1))
+                    .setRight(expr(binary.getRightOperand(), keys, targets, service, depth + 1))).build();
             }
+        }
+        if (service != null && node instanceof MethodInvocation call && call.typeArguments().isEmpty()
+                && call.arguments().size() == 1) {
+            IBinding receiver = null;
+            if (call.getExpression() instanceof SimpleName field) receiver = field.resolveBinding();
+            if (call.getExpression() instanceof FieldAccess field
+                    && field.getExpression() instanceof ThisExpression self && self.getQualifier() == null) {
+                receiver = field.resolveFieldBinding();
+            }
+            var target = call.resolveMethodBinding();
+            if (service.field().isEqualTo(receiver) && target != null && !target.isRecovered()
+                    && service.method().isEqualTo(target.getMethodDeclaration())) {
+                return ir.setServiceCall(ServiceCall.newBuilder().setArgument(
+                    expr((Expression) call.arguments().getFirst(), keys, targets, service, depth + 1))).build();
+            }
+            throw unsupported(call, "expected a call to the injected service method");
         }
         if (node instanceof MethodInvocation call && call.typeArguments().isEmpty()
                 && (call.getExpression() == null || projectCalls
@@ -372,7 +418,7 @@ final class Analyzer {
             }
             var invocation = StaticCall.newBuilder().setMethodIndex(target);
             for (Object argument : call.arguments()) {
-                invocation.addArguments(expr((Expression) argument, keys, targets, depth + 1));
+                invocation.addArguments(expr((Expression) argument, keys, targets, service, depth + 1));
             }
             return ir.setStaticCall(invocation).build();
         }
@@ -388,6 +434,13 @@ final class Analyzer {
         return type != null && type.isPrimitive() && "int".equals(type.getName());
     }
 
+    private static boolean publicInstanceModifiers(MethodDeclaration method, boolean allowOverride) {
+        if (onlyPublic(method.modifiers())) return true;
+        return allowOverride && method.getModifiers() == Modifier.PUBLIC && method.modifiers().size() == 2
+            && method.modifiers().stream().anyMatch(node -> node instanceof MarkerAnnotation annotation
+                && namedType(annotation.resolveTypeBinding(), "java.lang.Override"));
+    }
+
     private static boolean onlyPublic(List<?> modifiers) {
         return modifiers.size() == 1 && modifiers.getFirst() instanceof Modifier modifier && modifier.isPublic();
     }
@@ -398,8 +451,12 @@ final class Analyzer {
             .setColumn(Math.max(1, unit.getColumnNumber(start) + 1)).build();
     }
 
-    Rejected unsupported(ASTNode node, String message) {
+    Rejected framework(ASTNode node, String code, String message) {
         var at = at(node);
-        return new Rejected("J2R-E201", path, at.getLine(), at.getColumn(), message);
+        return new Rejected(code, path, at.getLine(), at.getColumn(), message);
+    }
+
+    Rejected unsupported(ASTNode node, String message) {
+        return framework(node, "J2R-E201", message);
     }
 }

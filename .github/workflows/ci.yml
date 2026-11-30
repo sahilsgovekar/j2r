@@ -23,3 +23,4 @@ jobs:
       - run: cargo fetch --locked --manifest-path runtime/spring-http/Cargo.toml
       - run: cargo test --offline --locked --manifest-path runtime/spring-http/Cargo.toml
       - run: python3 integration-tests/spring-http.py
+      - run: python3 integration-tests/spring-di-record.py
