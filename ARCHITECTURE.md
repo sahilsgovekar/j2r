@@ -1,0 +1,61 @@
+# Architecture
+
+The Java frontend scans a conventional Maven source root and uses Eclipse JDT to bind Java 21 source. Its strict semantic extractor emits a typed expression tree with source locations. Both toolchains generate bindings from one Protobuf schema. Rust validates the version, declarations and operand references before generating Rust with quote. Cargo builds a dependency-free native executable.
+
+The prototype fits the Rust loader, validator and emitter in one crate. Validated expression trees lower directly to wrapping Rust operations. Separate serialized lowering stages and a managed-object runtime belong to later profiles. A native command-line dispatcher exposes method results for the differential harness. It is a prototype-specific interface.
+
+## Console entry points
+
+A class may use the Calculator profile or declare a console entry point. The console profile models a bound Java main method and an ordered list of print operations. JDT resolves the entry-point signature, the JDK System.out field and PrintStream.println overload before the frontend emits IR. The native emitter selects the output path by profile. Calculator retains its argument dispatcher.
+
+```mermaid
+flowchart TD
+    A[Java 21 Maven source] --> B[Project scanner and JDT bindings]
+    B --> C{Supported class shape}
+    C -->|Instance int methods| D[Calculator expression IR]
+    C -->|Static main| E[Console print IR]
+    C -->|Unsupported source| X[Source-located diagnostic]
+    D --> F[Versioned Protobuf]
+    E --> F
+    F --> G[Rust validation]
+    G -->|Valid| H[Generate Rust and build with Cargo]
+    G -->|Invalid| Y[IR diagnostic]
+    H --> I[Native executable]
+```
+
+Console operations carry resolved string literal values and source locations. Rust writes values as data, so Rust format syntax inside a Java string remains literal. Console execution ignores command-line arguments because the supported body cannot read them. Differential tests compare stdout byte for byte under UTF-8 on Unix.
+
+## Static method calls
+
+The static integer profile records a resolved JDT declaration as its index in the IR method table. Requiring earlier declarations makes the supported call graph acyclic. Rust checks the target index and arity and emits calls to generated identifiers. Native command dispatch uses the method name and arity for the all-int signature set.
+
+## Multi-file projects and Maven artifact identity
+
+The project profile scans and sorts the production source files, resolves an explicitly locked Maven JAR classpath, and asks JDT for a single batch of bound compilation units. It indexes source declarations by JDT binding key. A deterministic topological order puts callees before callers and rejects cycles. IR records qualified method owners, resolved call indices and the coordinates and SHA-256 of each bound artifact. The backend validates the records and emits class-qualified CLI routes.
+
+```mermaid
+flowchart LR
+    P[POM and SHA-256 lock] --> R[Resolve local Maven jars]
+    S[Sorted source files] --> J[JDT batch bindings]
+    R --> J
+    J --> C[Source call graph]
+    C --> T[Topological order]
+    C --> E[Reject cycles and unsupported calls]
+    T --> I[Protobuf IR with owners and artifact hashes]
+    I --> N[Validated native Rust build]
+```
+
+## Effective Maven dependency resolution
+
+The frontend embeds Maven Model Builder and Maven Resolver. The model builder assembles a single JAR project's effective POM using repository parents and imported BOMs. The resolver mediates the compile, provided and runtime graph using the trusted local repository. The frontend verifies the ordered scope, coordinate and JAR SHA-256 records against `j2r-maven.lock`. JDT receives the compile/provided subset. The semantic IR carries the full locked graph's artifact records for downstream analysis. Build plugins and repository downloads are outside this frontend path.
+
+```mermaid
+flowchart LR
+    P[Root POM] --> M[Effective model]
+    R[Local parent and BOM POMs] --> M
+    M --> G[Maven Resolver transitive graph]
+    G --> L[Verify scopes, order and JAR hashes]
+    F[j2r-maven.lock] --> L
+    L --> J[JDT compile classpath]
+    L --> I[Artifact provenance in IR]
+```

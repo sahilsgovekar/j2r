@@ -1,0 +1,101 @@
+# Build log
+
+## 1. Workspace and scope
+
+The workspace contained only Java2RustTranspilerSpec.md and had no Git metadata. Local tools were GraalVM Java 21.0.7, Maven 3.9.16 and Rust 1.96.0 under ~/.cargo/bin.
+
+The user's request for a working prototype adds a minimal native build to the spec's initial frontend/IR checkpoint. The Calculator is the first enterprise compiler slice because it exercises source discovery, binding resolution, serialization, validation and Java numeric semantics without a managed heap or framework adapter. PLAN.md defines the acceptance criteria.
+
+## 2. Toolchains and IR contract
+
+Pinned the frontend dependencies and Rust toolchain. Both builds generate their bindings from proto/j2r_ir.proto. The profile uses typed expression variants and parameter indices so the backend can validate operands before generating Rust. Source locations travel with every represented expression. The profile and schema version are explicit so later language coverage requires a deliberate compatibility decision.
+
+## 3. Frontend
+
+Implemented a fail-closed Maven scanner for the minimal POM and a JDT Java 21 analyzer with preview disabled. Scanning the entire production source root keeps ignored declarations from silently disappearing. The scanner reads the input POM directly with external XML access disabled and never invokes Maven on it. The extractor matches resolved parameter bindings and rejects syntax outside the profile. The frontend publishes a complete Protobuf file by atomic rename after successful analysis.
+
+## 4. Rust validation and native build
+
+Added Protobuf loading and checks for profile, schema, locations, methods, operand indices and expression structure. Used quote for syntax generation and compiler-assigned Rust identifiers to avoid collisions with Rust keywords. Explicit wrapping operations preserve Java int arithmetic. The native project has zero dependencies and builds offline. Each invocation uses a fresh output directory so a failed build cannot be mistaken for an earlier release.
+
+## 5. Tests and handoff
+
+Added JUnit tests for source locations, binding-derived operands and serialized round-trip, plus negative cases for unsupported arithmetic, missing symbols and dependency declarations. Added Rust round-trip and malformed IR tests. The differential script compares normal values, signed boundary cases and an edited copy of the fixture. The edited implementation checks that the binary follows the source. The script also verifies that a rejected build publishes neither IR nor a release. CI runs these same commands on Ubuntu with Java 21.
+
+## 6. Verification fixes
+
+The first native integration run passed in the system temporary directory. Running the README command under the repository exposed a separate Cargo failure. The generated manifest inherited the enclosing compiler workspace and Cargo refused to build it. The generated manifest now declares its own workspace. The differential harness now builds under the repository too, so CI covers the documented output layout.
+
+## 7. Next milestone
+
+Extend the core profile with primitive-only static methods and calls within the analyzed project. Require binding-backed call targets, validated signatures and operand types, deterministic method IDs and differential tests for nested calls, overload resolution, evaluation order and overflow. Resolve dependency policy and artifact provenance before adding external libraries. A Spring/Axum HTTP contract pilot can follow once the Java semantics it needs have differential coverage.
+
+## 8. Local acceptance results
+
+| Command | Result |
+| --- | --- |
+| `mvn -B -f frontend/j2r-frontend/pom.xml package` | 4 JUnit tests passed. The shaded frontend JAR was built. |
+| `cargo fmt --all -- --check` | Passed. |
+| `cargo test --workspace --locked` | 2 Rust tests passed. |
+| `bash integration-tests/calculator.sh` | 10 Java/Rust comparisons matched, including the edited source. Unsupported multiplication was rejected at its source location before any IR or release was published. |
+| `cargo run --locked -p j2r -- build examples/calculator build/calculator frontend/j2r-frontend/target/j2r-frontend-0.1.0.jar` | Produced Protobuf IR, generated Cargo source and an arm64 macOS executable. |
+| `cargo run --locked -p j2r -- validate build/calculator/frontend/application.ir.pb` | Reported two Calculator methods under calculator-v1. |
+| `env -i ./build/calculator/release/j2r-native add 2147483647 1` | Printed `-2147483648`. `otool -L` listed only the macOS system library. |
+
+Local verification used arm64 macOS. The Ubuntu CI workflow is checked in and has yet to run remotely. Build-time dependency provenance, artifact checksums, SBOM generation and resource isolation are future hardening work.
+
+## 9. Console extension design
+
+Added the architecture flow diagram, plan and console profile before coding. A separate profile lets the prototype support Java's main entry point while retaining Calculator IR and its native adapter. The first console slice models an ordered sequence of binding-checked println calls with string literals. The output contract is UTF-8 on Unix, which can be compared byte for byte against Java.
+
+## 10. Console IR and code generation
+
+Added a console payload at a new Protobuf field number. Calculator artifacts retain their original version and fields. The frontend checks that the qualifier names the JDK System type so an expression with side effects cannot masquerade as a static field reference. Print operations require a resolved JDK println(String) call and a literal whose decoded value has valid UTF-16 pairing. Rust validates that the payload matches the selected profile and passes the decoded value as a format argument.
+
+## 11. Console examples and verification
+
+Added the exact HelloWorld source as a minimal Maven example. The new differential harness compares stdout files byte for byte, exercises ordered output, Unicode, Java escapes, braces and empty strings, and checks that an unsupported println overload blocks artifact publication. JUnit covers binding-derived text and rejection of an unpaired surrogate. The Rust unit test verifies console payload shape and distinguishes an empty literal from a missing one. Added the console harness to CI alongside Calculator.
+
+## 12. Console acceptance results
+
+`mvn -B -f frontend/j2r-frontend/pom.xml package` passed 6 tests. `cargo fmt --all -- --check` passed, and `cargo test --workspace --locked` passed 3 tests. Both integration scripts passed locally on macOS. Calculator matched Java for all 10 cases and rejected unsupported multiplication. HelloWorld matched Java for both tested programs, and unsupported println(int) produced J2R-E201 at the statement location. The README build command produced the native executable under build/hello-world. It printed Hello World with an empty environment and linked only the macOS system library. The updated Ubuntu CI workflow has yet to run remotely.
+
+## 13. Usage guide
+
+Added howToUse.md with the expected Maven layout, HelloWorld and Calculator commands, output paths and diagnostic guidance. It also describes how to isolate, extend or manually port Java code outside the supported profiles.
+
+## 14. Spring Boot target and first compiler increment
+
+The spec’s customer-management service is the acceptance target. Reaching it requires multi-file binding, dependency resolution, object identity and initialization, exception semantics, and framework adapters. This increment isolates binding-resolved static calls with primitive arguments. A separate profile and deterministic declaration indices retain the previous wire contracts. Calls can target preceding declarations, giving the Rust validator a simple acyclicity check until recursion and Java stack overflow semantics are modeled.
+
+## 15. Static-call implementation and verification
+
+Added the static-int-v1 profile, a typed Protobuf call expression, JDT binding-to-index resolution, and Rust validation of the call target and arity. Generated Rust dispatches overloads by name and arity at the CLI and by resolved declaration index internally. Added the source-derived pricing fixture to the integration suite and wired it into Ubuntu CI.
+
+Local macOS verification passed Maven packaging (7 tests), Rust formatting, Cargo tests (4 tests), and all three differential scripts. The pricing fixture matched Java for 16 input pairs, including nested calls and overflow. Both CLI overloads worked. Recursion produced J2R-E201 before release publication. Calculator passed all 10 comparisons and HelloWorld passed both output comparisons. Remote CI remains unverified. Spring Boot project ingestion, adapters and behavioral parity remain open against the gates in PLAN.md.
+
+## 16. Multi-file binding and locked classpaths
+
+Use one JDT batch for the entire source root, then order methods by their resolved call edges. This allows forward and cross-file calls while keeping the native call graph acyclic. Method routes include the declaring class to distinguish matching names across classes. Keep existing single-file profiles on their existing path. For the first dependency milestone, accept an explicit, ordered classpath of fixed Maven coordinates with SHA-256 locks and resolve jars from the local Maven repository. This establishes artifact identity and real external binding without executing project builds. Effective POM inheritance and transitive graph discovery remain separate steps.
+
+## 17. Project profile and dependency validation
+
+Implemented deterministic batch binding, call graph ordering, and qualified native method names. The local resolver verifies SHA-256 and rejects manifest Class-Path entries because those could introduce jars absent from the lock. The integration fixture binds a type from a generated local Maven artifact and verifies that calling its API is blocked. It also covers forward calls, a call across packages, matching method names in two classes, cyclic calls and checksum mismatches.
+
+## 18. Multi-file acceptance results
+
+Maven packaging passed 7 Java tests. Rust formatting and all 4 Rust tests passed. All four integration scripts passed locally. The new suite matched 16 Java/native input pairs and checked both class-qualified routes, rejection of recursive calls, unsupported external API calls, incorrect checksums and implicit manifest classpaths. The documented multi-file command produced a native executable that returned 12 with an empty environment. Ubuntu CI has yet to run remotely. Effective POM and transitive dependency resolution remain open before the Spring Boot pilot can consume its Maven dependency graph.
+
+## 19. Effective Maven model and transitive graph design
+
+Keep the explicit offline classpath profile for existing inputs. Add an effective-model path backed by pinned Maven Model Builder and Maven Resolver libraries. Resolve repository parents, imported BOMs and transitives from a trusted local repository without starting Maven or processing build plugins. A separate lock command lets a developer review the ordered coordinates and SHA-256 hashes before using that graph for analysis. The acceptance fixture uses Spring Boot's published parent and starter graph to exercise real Maven metadata while keeping the translated Java body inside the existing integer profile.
+
+## 20. Resolver implementation and scope policy
+
+Added an offline frontend resolve command and a separate effective Maven lock format. The trusted repository supplies the parent, BOMs, descriptors and jars. Maven's effective model handles inherited properties and dependency management. Resolver graph mediation supplies the selected artifact order. The lock includes the effective scope so JDT uses only compile and provided jars while the runtime graph remains recorded in IR. Runtime-only imports are rejected. A restricted set of JVM and OS properties supports standard model profile activation, and the lock detects changes to the resulting graph.
+
+## 21. Effective Maven acceptance results
+
+Maven packaging passed all 7 Java tests. Rust formatting and all 4 Rust tests passed. Calculator, HelloWorld, static-call and multi-file integration suites passed locally. The Spring classpath suite matched Maven's ordered list and SHA-256 hashes for all 34 runtime JARs. The checked-in Spring Boot 3.5.8 parent supplies the Java release setting and starter version, and JDT bound a type from the transitive Spring Web JAR. Reordering the lock failed before publication. Moving the starter to runtime scope prevented JDT from resolving that import. The documented native fixture returned 42 with an empty process environment.
+
+The fixture establishes Maven resolution and Spring type binding. Spring annotations, dependency injection, bootstrapping and HTTP parity are next-stage work. The lock describes the selected JAR graph, and POM descriptors remain trusted local cache inputs. The updated Ubuntu workflow has yet to run remotely.

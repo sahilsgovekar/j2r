@@ -1,0 +1,33 @@
+# Prototype plan
+
+1. Bootstrap a pinned Rust workspace, Maven frontend, shared schema, Calculator fixture and CI.
+2. Analyze a minimal dependency-free Java 21 Maven project using JDT bindings. Emit deterministic, versioned Protobuf with source locations. Verify round-trip and rejection paths.
+3. Validate the IR in Rust and emit a standalone Cargo project. Compare native and Java outputs for ordinary inputs and both overflow boundaries.
+4. Record verification and the next compatibility gate in buildLog.md.
+
+Files are grouped under `proto/`, `frontend/j2r-frontend/`, `crates/j2r/`, `examples/calculator/`, `integration-tests/` and `.github/workflows/`. Root files cover build configuration, compatibility and handoff. The supplied specification stays as the product roadmap.
+
+## HelloWorld extension
+
+1. Document the console entry-point flow and compatibility contract before implementation.
+2. Extend the shared schema with a console profile while preserving existing Calculator fields and behavior.
+3. Recognize the exact Java main and println bindings, validate console IR in Rust and emit the native entry point.
+4. Add a Maven HelloWorld example, byte-for-byte differential coverage and negative coverage for unsupported calls. Re-run Calculator and document the runnable commands.
+
+## Spring Boot acceptance gates
+
+1. Expand core semantics using Java/Rust differential tests. Begin with static calls. Add multi-file symbols, control flow, conversions, references, constructors, fields, dispatch and exception handling as the pilot requires.
+2. Resolve a pinned Maven dependency graph without invoking input-project plugins during analysis. Require stable diagnostics for unsupported dependency APIs.
+3. Pin the pilot Spring Boot version and model its controller annotations, constructor injection, request binding, JSON and error behavior. Compare generated HTTP responses with the running Java service.
+4. Add the customer-service persistence subset. Compare PostgreSQL state, rollback and error behavior between Java and Rust.
+5. Package a JVM-free deployment with provenance, reproducible builds and an SBOM. Gate release on the pilot’s full exercised contract and rejection tests for unsupported features.
+
+### Multi-file and dependency milestone status
+
+- Completed batch binding for multi-file, acyclic static integer projects, with qualified method routes and Java/Rust differential coverage.
+- Completed offline lookup and SHA-256 verification of explicitly listed Maven JAR coordinates for JDT binding.
+- This stage left effective POM resolution, parent and BOM handling, and transitively resolved lockfiles to the effective Maven milestone below.
+
+### Effective Maven classpath milestone
+
+Resolve repository parents, imported BOMs, and transitives offline. Require the checked-in Spring Boot starter-web fixture to match Maven's ordered runtime artifact list and JAR hashes. Verify lock drift blocks builds and runtime-only JARs cannot satisfy Java imports. The next gate is Spring source ingestion and a binding-checked controller-to-HTTP slice.

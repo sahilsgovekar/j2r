@@ -1,0 +1,66 @@
+syntax = "proto3";
+package j2r.ir.v1;
+option java_package = "com.j2r.ir.v1";
+option java_multiple_files = true;
+
+message Location {
+  string path = 1;
+  uint32 line = 2;
+  uint32 column = 3;
+}
+message Application {
+  uint32 schema_version = 1;
+  uint32 java_version = 2;
+  string class_name = 3;
+  Location location = 4;
+  repeated Method methods = 5;
+  string profile = 6;
+  ConsoleMain console_main = 7;
+  repeated MavenArtifact dependencies = 8;
+}
+message Method {
+  string name = 1;
+  repeated string int_parameters = 2;
+  Expr int_result = 3;
+  Location location = 4;
+  string declaring_class = 5;
+}
+message Expr {
+  Location location = 1;
+  oneof value {
+    sint32 literal = 2;
+    uint32 parameter_index = 3;
+    Binary binary = 4;
+    StaticCall static_call = 5;
+  }
+}
+message Binary {
+  enum Operator {
+    UNSPECIFIED = 0;
+    ADD = 1;
+    SUBTRACT = 2;
+  }
+  Operator operator = 1;
+  Expr left = 2;
+  Expr right = 3;
+}
+
+message ConsoleMain {
+  Location location = 1;
+  repeated PrintLine lines = 2;
+}
+message PrintLine {
+  Location location = 1;
+  optional string text = 2;
+}
+
+message StaticCall {
+  optional uint32 method_index = 1;
+  repeated Expr arguments = 2;
+}
+
+message MavenArtifact {
+  string coordinate = 1;
+  string sha256 = 2;
+  string scope = 3;
+}

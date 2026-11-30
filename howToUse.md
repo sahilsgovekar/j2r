@@ -1,0 +1,101 @@
+# How to convert Java to Rust with J2R
+
+J2R translates Java source that fits one of its [compatibility profiles](COMPATIBILITY.md). Arbitrary Java programs require additional compiler support or a manual port. Start by checking your source against the profiles before running a build.
+
+## 1. Set up the tools
+
+Use JDK 21, Maven 3.9, and rustup with Cargo and rustfmt on PATH. The repository selects Rust 1.96.0. Run the commands below from the J2R repository root.
+
+```sh
+java -version
+mvn -version
+cargo --version
+mvn -B -f frontend/j2r-frontend/pom.xml package
+```
+
+## 2. Prepare your Java source
+
+For a single file, copy the example Maven project. Save the Java file under `src/main/java` and match its filename to its public class name. For a package such as `com.example`, place the file under `src/main/java/com/example/`.
+
+```text
+my-java-app/
+├── pom.xml
+└── src/main/java/HelloWorld.java
+```
+
+Use the [HelloWorld POM](examples/hello-world/pom.xml) as a starting point. For these single-file examples, use a minimal Maven POM with Java release 21 and one production Java file. Pick one supported source shape.
+
+- **Console** uses `public static void main(String[] args)` with zero or more `System.out.println("literal")` calls.
+- **Calculator** uses public instance methods returning `int` from integer literals, parameter references, addition, and subtraction.
+
+## 3. Build and run
+
+Try the bundled HelloWorld project first. Replace `examples/hello-world` with the path to your own project when ready. The output directory must be new for each build, and its parent must already exist.
+
+```sh
+mkdir -p build
+cargo run --locked -p j2r -- build examples/hello-world build/hello-world-demo \
+  frontend/j2r-frontend/target/j2r-frontend-0.1.0.jar
+./build/hello-world-demo/release/j2r-native
+```
+
+Expected output is `Hello World`. The executable runs without a JVM. Read the generated Rust at `build/hello-world-demo/generated-rust/src/main.rs`. Make source changes in Java and rebuild into a fresh output directory.
+
+A Calculator build uses the method name and its decimal integer arguments:
+
+```sh
+cargo run --locked -p j2r -- build examples/calculator build/calculator-demo \
+  frontend/j2r-frontend/target/j2r-frontend-0.1.0.jar
+./build/calculator-demo/release/j2r-native add 2147483647 1
+```
+
+Expected output is `-2147483648`.
+
+## 4. Handle other Java code
+
+1. Run the original Java tests and capture expected outputs for representative inputs and edge cases.
+2. Check the compatibility profile and try the build. `J2R-E101` identifies Java syntax or binding errors, `J2R-E201` identifies unsupported Java constructs, and `J2R-E301` identifies unsupported Maven configuration or layout.
+3. If the unsupported part can be isolated, extract a small supported class and test it independently. For features such as loops, objects, or framework calls, extend the frontend, IR, validator and Rust emitter together, or port that code manually.
+4. Compare Java and Rust outputs and observable behavior before relying on the port. The included test harnesses show how to check overflow and console output.
+
+See the [architecture and flow diagram](ARCHITECTURE.md) when extending the translator and the [build log](buildLog.md) for implementation decisions.
+
+The static integer profile also supports one class of public static int methods. An unqualified call can reference a preceding method in that class. Use its name and integer arguments with the native command-line adapter, as in the Calculator example.
+
+## Build a multi-file Java project
+
+See [examples/project-int](examples/project-int) for two classes in different packages with a cross-file call.
+
+```sh
+mkdir -p build
+cargo run --locked -p j2r -- build examples/project-int build/project-int \
+  frontend/j2r-frontend/target/j2r-frontend-0.1.0.jar
+./build/project-int/release/j2r-native billing.Invoice.total 10 3
+```
+
+Expected output is `12`. Put your Java package sources under the same `src/main/java` tree. Use fully qualified class and method names when invoking the native binary. Calls can target other source classes or methods declared later, provided the call graph is acyclic.
+
+For external type binding, place each fixed-version JAR in the trusted local Maven repository (`~/.m2/repository` by default), declare it directly in the POM, and add its verified checksum to `j2r-dependencies.lock`. Each line consists of the exact `group:artifact:version`, whitespace, and its lowercase SHA-256. To specify another repository, set `JDK_JAVA_OPTIONS=-Dmaven.repo.local=/absolute/path` for the build. J2R resolves the explicit artifact list offline. External method calls still produce a diagnostic.
+
+## Use Maven parents, BOMs and transitive dependencies
+
+Cache the dependency POMs and JARs using your normal Maven workflow for trusted projects. J2R uses that cache offline. After building the frontend JAR, generate a candidate lock:
+
+```sh
+mkdir -p build
+java -jar frontend/j2r-frontend/target/j2r-frontend-0.1.0.jar \
+  resolve --project examples/spring-classpath --output build/spring-candidate.lock
+diff -u examples/spring-classpath/j2r-maven.lock build/spring-candidate.lock
+```
+
+For your own project, review the generated scope, Maven coordinate and SHA-256 records, then save the file as `j2r-maven.lock` in the project root. Builds compare the complete resolved order and hashes against the lock before binding Java types. Use one lock format per project. For the checked-in Spring classpath fixture, `bash integration-tests/spring-classpath.sh` populates the cache and checks the dependency graph against Maven. The fixture exercises dependency analysis and compiles a static integer method.
+
+Once the fixture is cached, build the native example with its checked-in lock:
+
+```sh
+cargo run --locked -p j2r -- build examples/spring-classpath build/spring-classpath-demo \
+  frontend/j2r-frontend/target/j2r-frontend-0.1.0.jar
+./build/spring-classpath-demo/release/j2r-native pilot.Price.total 19 23
+```
+
+Expected output is `42`.

@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/j2r"]
+resolver = "3"

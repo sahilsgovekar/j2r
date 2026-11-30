@@ -1,0 +1,29 @@
+# Compatibility profile calculator-v1
+
+One dependency-free Java 21 Maven project with a minimal POM, one Java source file, one public ordinary class with an implicit constructor and public instance methods returning int. Each method takes zero or more int parameters and contains a single return expression using int parameter references, int literals, parentheses or binary addition and subtraction. Arithmetic wraps at 32 bits. Group chains with parentheses so JDT represents them as binary expressions. Expression nesting is limited to 32 levels. Method names must be unique within the class. The native adapter accepts the Java method name followed by decimal i32 arguments.
+
+Analysis covers the entire production source root. Java syntax or binding errors emit J2R-E101, unsupported Java emits J2R-E201, and unsupported Maven layouts or configuration emit J2R-E301. Invalid IR emits J2R-E501. Builds fail on these diagnostics.
+
+The scanner uses the checked-in POM and conventional production source root as input. Maven settings, test sources and Maven command-line overrides are outside the analysis contract.
+
+The profile excludes explicit constructors, fields, calls, inheritance, other Java types and statements, dependencies, Spring, JDBC and PostgreSQL.
+
+## Console profile console-v1
+
+One public ordinary class with an implicit constructor and a single `public static void main(String[] args)`. The parameter name may vary. The body may be empty or contain an ordered sequence of `System.out.println("literal")` calls resolving to the JDK String overload. Java escapes and Unicode scalar values are supported. Output is UTF-8 with Unix line endings. Valid Java strings containing unpaired UTF-16 surrogates are rejected. The argument array cannot be read. Variables, concatenation, other overloads and calls, and mixing console entry points with Calculator methods are outside this profile. The same Maven restrictions and diagnostic codes apply.
+
+## Static method profile static-int-v1
+
+One public ordinary class with public static methods taking only int parameters and returning int from one return statement. In addition to Calculator expressions, it supports unqualified calls to preceding declarations in the same class, including nested calls. Overloads may differ by arity. JDT resolves each invocation and IR records the resolved target. The native adapter selects CLI methods by name and argument count. Forward calls, recursion, mixed instance and static members, and cross-class calls are outside the profile.
+
+## Multi-file profile project-int-v1
+
+Multiple production Java files can each declare one public ordinary class with public static methods of the same all-int signature set as static-int-v1. Source methods may use explicit type imports and call source methods with an unqualified name or type-qualified name. Forward calls and cross-class calls are supported in acyclic graphs. The CLI names methods as `package.Class.method` and selects the arity from the supplied arguments. A single source with declared locked dependencies also uses this profile.
+
+A minimal POM may declare an ordered list of direct default-scope JAR dependencies using literal release coordinates. The project-root `j2r-dependencies.lock` must contain one `group:artifact:version sha256` line per declaration. J2R reads the artifacts from the local Maven repository, verifies their hashes and passes the JARs to JDT only for binding. Calls to their methods are rejected. Dependency inheritance, BOMs, exclusions, JAR manifest classpath entries, automatic transitive dependency discovery, Maven plugin execution and remote artifact fetching are outside this profile.
+
+### Effective Maven classpath
+
+A separate effective-model mode accepts repository parent POMs, imported BOMs, dependency management, exclusions and Maven's transitive mediation. The project must be a single Java 21 JAR module with conventional production sources. The repository must already contain the required POMs and JARs. The ordered `j2r-maven.lock` records effective compile, provided and runtime artifact scopes and hashes. Runtime-only artifacts are excluded from JDT's compile classpath. Maven settings, remote fetching, build plugins, alternative source layouts, classified artifacts, system scope, snapshots and multi-module reactors are outside this profile. Artifact POMs come from the trusted local cache. The lock pins the selected JAR graph and hashes.
+
+The Spring Boot 3.5.8 classpath fixture binds a Spring Web type from a transitive JAR. Its executable translates the fixture's integer method. Spring annotations, application startup and runtime behavior remain outside current translation support.
