@@ -18,7 +18,14 @@ fn validate(app: &Application) -> Result<(), &'static str> {
         return Err("missing class name");
     }
     location(app.location.as_ref())?;
-    let record_profile = app.profile == "spring-di-record-v1";
+    let routes_profile = app.profile == "spring-json-routes-v1";
+    if !routes_profile && (!app.http_routes.is_empty() || app.request_record.is_some()) {
+        return Err("route table and request record require the JSON routes profile");
+    }
+    if routes_profile && app.http_endpoint.is_some() {
+        return Err("JSON routes profile uses the route table");
+    }
+    let record_profile = app.profile == "spring-di-record-v1" || routes_profile;
     if !record_profile && (app.service_binding.is_some() || app.response_record.is_some()) {
         return Err("service and record metadata require the DI record profile");
     }
@@ -58,6 +65,7 @@ fn validate(app: &Application) -> Result<(), &'static str> {
             validate_methods(&app.methods, true, true)
         }
         ("spring-http-v1" | "spring-di-record-v1", None) => validate_http(app),
+        ("spring-json-routes-v1", None) => validate_routes(app),
         ("console-v1", Some(main)) if app.methods.is_empty() => {
             location(main.location.as_ref())?;
             for line in &main.lines {
@@ -81,12 +89,7 @@ fn validate_http(app: &Application) -> Result<(), &'static str> {
     if !valid_route(&endpoint.route) {
         return Err("unsupported Spring HTTP route pattern");
     }
-    if !app.dependencies.iter().any(|artifact| {
-        artifact.coordinate == "org.springframework.boot:spring-boot-starter-web:3.5.8"
-            && artifact.scope == "compile"
-    }) {
-        return Err("missing Spring Boot 3.5.8 web dependency");
-    }
+    validate_spring_dependency(app)?;
     let [handler] = app.methods.as_slice() else {
         return Err("expected one Spring HTTP handler");
     };
@@ -102,11 +105,64 @@ fn validate_http(app: &Application) -> Result<(), &'static str> {
     validate_methods(&app.methods, false, true)
 }
 
+fn validate_spring_dependency(app: &Application) -> Result<(), &'static str> {
+    if !app.dependencies.iter().any(|artifact| {
+        artifact.coordinate == "org.springframework.boot:spring-boot-starter-web:3.5.8"
+            && artifact.scope == "compile"
+    }) {
+        return Err("missing Spring Boot 3.5.8 web dependency");
+    }
+    Ok(())
+}
+
 fn validate_di(
     app: &Application,
     handler: &Method,
     endpoint: &HttpEndpoint,
 ) -> Result<(), &'static str> {
+    validate_di_declarations(app, &handler.declaring_class)?;
+    validate_handler(handler, false)?;
+    validate_record_arguments(
+        &endpoint.record_arguments,
+        app.response_record.as_ref().unwrap(),
+        1,
+        0,
+    )
+}
+
+fn validate_handler(handler: &Method, body: bool) -> Result<(), &'static str> {
+    location(handler.location.as_ref())?;
+    if handler.name.is_empty()
+        || handler.int_result.is_some()
+        || if body {
+            !handler.int_parameters.is_empty() || handler.record_parameter.is_empty()
+        } else {
+            handler.int_parameters.len() != 1
+                || handler.int_parameters[0].is_empty()
+                || !handler.record_parameter.is_empty()
+        }
+    {
+        return Err("invalid controller handler input or result");
+    }
+    Ok(())
+}
+
+fn validate_record_arguments(
+    arguments: &[Expr],
+    record: &RecordDecl,
+    parameters: usize,
+    request_components: usize,
+) -> Result<(), &'static str> {
+    if record.components.len() != arguments.len() {
+        return Err("record constructor arity does not match its components");
+    }
+    for argument in arguments {
+        expression(Some(argument), parameters, &[], true, request_components, 0)?;
+    }
+    Ok(())
+}
+
+fn validate_di_declarations(app: &Application, controller: &str) -> Result<(), &'static str> {
     let service = app
         .service_binding
         .as_ref()
@@ -118,7 +174,6 @@ fn validate_di(
     let method = service.method.as_ref().ok_or("missing service method")?;
     location(service.location.as_ref())?;
     location(record.location.as_ref())?;
-    location(handler.location.as_ref())?;
     if service.field_name.is_empty()
         || service.dependency_type.split('.').any(str::is_empty)
         || service.service_class.split('.').any(str::is_empty)
@@ -128,24 +183,26 @@ fn validate_di(
         return Err("invalid injected service declaration");
     }
     let owners = [
-        &app.class_name,
-        &handler.declaring_class,
-        &service.service_class,
-        &record.qualified_name,
+        app.class_name.as_str(),
+        controller,
+        service.service_class.as_str(),
+        record.qualified_name.as_str(),
     ];
     if owners
         .iter()
         .any(|owner| owner.split('.').any(str::is_empty))
         || owners.iter().collect::<HashSet<_>>().len() != owners.len()
-        || handler.name.is_empty()
-        || handler.int_parameters[0].is_empty()
-        || handler.int_result.is_some()
     {
         return Err("invalid controller or response record declaration");
     }
     validate_methods(std::slice::from_ref(method), false, true)?;
-    if record.components.is_empty() || record.components.len() != endpoint.record_arguments.len() {
-        return Err("record constructor arity does not match its components");
+    validate_record(record)
+}
+
+fn validate_record(record: &RecordDecl) -> Result<(), &'static str> {
+    location(record.location.as_ref())?;
+    if record.qualified_name.split('.').any(str::is_empty) || record.components.is_empty() {
+        return Err("missing record declaration or components");
     }
     let mut names = HashSet::new();
     for component in &record.components {
@@ -154,10 +211,87 @@ fn validate_di(
             return Err("missing or duplicate record component name");
         }
     }
-    for argument in &endpoint.record_arguments {
-        expression(Some(argument), 1, &[], true, 0)?;
+    Ok(())
+}
+
+fn validate_routes(app: &Application) -> Result<(), &'static str> {
+    validate_spring_dependency(app)?;
+    let first = app.methods.first().ok_or("missing route handlers")?;
+    validate_di_declarations(app, &first.declaring_class)?;
+    if app.http_routes.is_empty() || app.http_routes.len() != app.methods.len() {
+        return Err("route and handler counts differ");
+    }
+    if let Some(record) = &app.request_record {
+        validate_record(record)?;
+        let service = app.service_binding.as_ref().unwrap();
+        if [
+            &app.class_name,
+            &first.declaring_class,
+            &service.service_class,
+            &app.response_record.as_ref().unwrap().qualified_name,
+        ]
+        .contains(&&record.qualified_name)
+        {
+            return Err("request record must have a distinct declaring type");
+        }
+    }
+    let mut identities = HashSet::new();
+    let mut referenced = HashSet::new();
+    let mut post = false;
+    for route in &app.http_routes {
+        location(route.location.as_ref())?;
+        let index = route.handler_index.ok_or("missing route handler index")?;
+        let handler = app
+            .methods
+            .get(index as usize)
+            .ok_or("invalid route handler index")?;
+        if !referenced.insert(index) || handler.declaring_class != first.declaring_class {
+            return Err("duplicate route handler or controller mismatch");
+        }
+        let (parameters, request_components, identity) =
+            match http_route::Verb::try_from(route.verb) {
+                Ok(http_route::Verb::Get) if valid_route(&route.route) => {
+                    validate_handler(handler, false)?;
+                    let segment = route.route.split('/').nth(1).unwrap();
+                    (1, 0, format!("GET /{segment}/{{}}"))
+                }
+                Ok(http_route::Verb::Post) if valid_static_route(&route.route) => {
+                    validate_handler(handler, true)?;
+                    let record = app
+                        .request_record
+                        .as_ref()
+                        .ok_or("POST route requires a request record")?;
+                    post = true;
+                    (0, record.components.len(), format!("POST {}", route.route))
+                }
+                _ => return Err("unsupported HTTP route method or pattern"),
+            };
+        if !identities.insert(identity) {
+            return Err("duplicate HTTP mapping");
+        }
+        validate_record_arguments(
+            &route.record_arguments,
+            app.response_record.as_ref().unwrap(),
+            parameters,
+            request_components,
+        )?;
+    }
+    if !post && app.request_record.is_some() {
+        return Err("request record requires a POST route");
     }
     Ok(())
+}
+
+fn valid_static_route(route: &str) -> bool {
+    let segments: Vec<_> = route.split('/').collect();
+    segments.len() == 3
+        && segments[0].is_empty()
+        && segments[1..].iter().all(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        })
 }
 
 fn valid_route(route: &str) -> bool {
@@ -204,7 +338,7 @@ fn validate_methods(
             &method.name,
             if allow_calls { arity } else { 0 },
         );
-        if method.name.is_empty() || !names.insert(route) {
+        if method.name.is_empty() || !method.record_parameter.is_empty() || !names.insert(route) {
             return Err("missing or duplicate method name");
         }
         let mut params = HashSet::new();
@@ -217,7 +351,7 @@ fn validate_methods(
         }
         location(method.location.as_ref())?;
         let targets = if allow_calls { &methods[..index] } else { &[] };
-        expression(method.int_result.as_ref(), arity, targets, false, 0)?;
+        expression(method.int_result.as_ref(), arity, targets, false, 0, 0)?;
     }
     Ok(())
 }
@@ -234,6 +368,7 @@ fn expression(
     parameters: usize,
     targets: &[Method],
     service: bool,
+    request_components: usize,
     depth: usize,
 ) -> Result<(), &'static str> {
     if depth > 32 {
@@ -244,6 +379,13 @@ fn expression(
     match expr.value.as_ref() {
         Some(expr::Value::Literal(_)) => Ok(()),
         Some(expr::Value::ParameterIndex(index)) if (*index as usize) < parameters => Ok(()),
+        Some(expr::Value::RequestComponent(index)) => {
+            if (*index as usize) < request_components {
+                Ok(())
+            } else {
+                Err("invalid request component index")
+            }
+        }
         Some(expr::Value::Binary(binary)) => {
             match binary::Operator::try_from(binary.operator) {
                 Ok(binary::Operator::Add | binary::Operator::Subtract) => {}
@@ -254,6 +396,7 @@ fn expression(
                 parameters,
                 targets,
                 service,
+                request_components,
                 depth + 1,
             )?;
             expression(
@@ -261,6 +404,7 @@ fn expression(
                 parameters,
                 targets,
                 service,
+                request_components,
                 depth + 1,
             )
         }
@@ -269,6 +413,7 @@ fn expression(
             parameters,
             targets,
             service,
+            request_components,
             depth + 1,
         ),
         Some(expr::Value::ServiceCall(_)) => {
@@ -283,7 +428,14 @@ fn expression(
                 return Err("static call argument count does not match target");
             }
             for argument in &call.arguments {
-                expression(Some(argument), parameters, targets, service, depth + 1)?;
+                expression(
+                    Some(argument),
+                    parameters,
+                    targets,
+                    service,
+                    request_components,
+                    depth + 1,
+                )?;
             }
             Ok(())
         }
@@ -311,9 +463,12 @@ mod tests {
             http_endpoint: None,
             service_binding: None,
             response_record: None,
+            request_record: None,
+            http_routes: vec![],
             dependencies: vec![],
             methods: vec![Method {
                 name: "identity".into(),
+                record_parameter: String::new(),
                 declaring_class: String::new(),
                 int_parameters: vec!["value".into()],
                 int_result: Some(Expr {
@@ -461,6 +616,98 @@ mod tests {
         assert_eq!(
             validate(&malformed),
             Err("missing or duplicate record component name")
+        );
+    }
+
+    fn json_routes() -> Application {
+        let mut app = injected_record();
+        let endpoint = app.http_endpoint.take().unwrap();
+        app.profile = "spring-json-routes-v1".into();
+        let mut post = app.methods[0].clone();
+        post.name = "calculate".into();
+        post.int_parameters.clear();
+        post.record_parameter = "request".into();
+        app.methods.push(post);
+        app.request_record = Some(RecordDecl {
+            qualified_name: "example.Request".into(),
+            location: app.location.clone(),
+            components: vec![
+                RecordComponent {
+                    name: "id".into(),
+                    location: app.location.clone(),
+                },
+                RecordComponent {
+                    name: "subtotal".into(),
+                    location: app.location.clone(),
+                },
+            ],
+        });
+        app.http_routes = vec![
+            HttpRoute {
+                verb: http_route::Verb::Get as i32,
+                route: endpoint.route,
+                handler_index: Some(0),
+                record_arguments: endpoint.record_arguments,
+                location: endpoint.location,
+            },
+            HttpRoute {
+                verb: http_route::Verb::Post as i32,
+                route: "/prices/calculate".into(),
+                handler_index: Some(1),
+                record_arguments: vec![Expr {
+                    location: app.location.clone(),
+                    value: Some(expr::Value::ServiceCall(Box::new(ServiceCall {
+                        argument: Some(Box::new(Expr {
+                            location: app.location.clone(),
+                            value: Some(expr::Value::RequestComponent(1)),
+                        })),
+                    }))),
+                }],
+                location: app.location.clone(),
+            },
+        ];
+        app
+    }
+
+    #[test]
+    fn validates_json_route_table_and_request_context() {
+        let app = json_routes();
+        let decoded = Application::decode(app.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(app, decoded);
+        assert_eq!(validate(&decoded), Ok(()));
+        let mut invalid = app.clone();
+        invalid.http_routes[1].handler_index = Some(99);
+        assert_eq!(validate(&invalid), Err("invalid route handler index"));
+        invalid = app.clone();
+        invalid.http_routes[1].record_arguments[0].value = Some(expr::Value::RequestComponent(2));
+        assert_eq!(validate(&invalid), Err("invalid request component index"));
+        invalid = app.clone();
+        invalid.http_routes[0].record_arguments[0].value = Some(expr::Value::RequestComponent(0));
+        assert_eq!(validate(&invalid), Err("invalid request component index"));
+        invalid = app;
+        invalid.request_record = None;
+        assert_eq!(
+            validate(&invalid),
+            Err("POST route requires a request record")
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_patterns_and_legacy_request_metadata() {
+        let mut app = json_routes();
+        let mut handler = app.methods[0].clone();
+        handler.name = "other".into();
+        app.methods.push(handler);
+        let mut route = app.http_routes[0].clone();
+        route.handler_index = Some(2);
+        route.route = "/prices/{renamed}".into();
+        app.http_routes.push(route);
+        assert_eq!(validate(&app), Err("duplicate HTTP mapping"));
+        let mut old = injected_record();
+        old.request_record = app.request_record;
+        assert_eq!(
+            validate(&old),
+            Err("route table and request record require the JSON routes profile")
         );
     }
 

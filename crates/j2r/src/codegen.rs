@@ -1,61 +1,13 @@
-use crate::ir::{Application, Expr, binary::Operator, expr::Value};
+use crate::ir::{Application, Expr, binary::Operator, expr::Value, http_route::Verb};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
 pub fn emit(app: &Application) -> TokenStream {
+    if app.service_binding.is_some() {
+        return emit_injected_http(app);
+    }
     if let Some(endpoint) = &app.http_endpoint {
         let route = &endpoint.route;
-        if let Some(service) = &app.service_binding {
-            let service_result = expression(
-                service
-                    .method
-                    .as_ref()
-                    .unwrap()
-                    .int_result
-                    .as_ref()
-                    .unwrap(),
-            );
-            let record = app.response_record.as_ref().unwrap();
-            let fields: Vec<_> = (0..record.components.len())
-                .map(|index| format_ident!("field_{index}"))
-                .collect();
-            let names = record.components.iter().map(|component| &component.name);
-            let values = endpoint.record_arguments.iter().map(expression);
-            return quote! {
-                #[derive(Clone, Copy)]
-                struct Service;
-
-                impl Service {
-                    fn evaluate(&self, arg_0: i32) -> i32 { #service_result }
-                }
-
-                struct ResponseRecord { #(#fields: i32),* }
-
-                impl From<ResponseRecord> for serde_json::Value {
-                    fn from(record: ResponseRecord) -> Self {
-                        let mut object = serde_json::Map::new();
-                        #(object.insert(#names.to_owned(), serde_json::Value::from(record.#fields));)*
-                        serde_json::Value::Object(object)
-                    }
-                }
-
-                #[derive(Clone, Copy)]
-                struct Controller { service: Service }
-
-                impl Controller {
-                    fn handle(&self, arg_0: i32) -> ResponseRecord {
-                        ResponseRecord { #(#fields: #values),* }
-                    }
-                }
-
-                #[tokio::main]
-                async fn main() -> std::io::Result<()> {
-                    let service = Service;
-                    let controller = Controller { service };
-                    j2r_native::serve(#route, move |arg_0: i32| controller.handle(arg_0).into()).await
-                }
-            };
-        }
         let handler = expression(app.methods[0].int_result.as_ref().unwrap());
         return quote! {
             #[tokio::main]
@@ -124,12 +76,121 @@ pub fn emit(app: &Application) -> TokenStream {
     }
 }
 
+fn emit_injected_http(app: &Application) -> TokenStream {
+    let service = app.service_binding.as_ref().unwrap();
+    let service_result = expression(
+        service
+            .method
+            .as_ref()
+            .unwrap()
+            .int_result
+            .as_ref()
+            .unwrap(),
+    );
+    let record = app.response_record.as_ref().unwrap();
+    let fields: Vec<_> = (0..record.components.len())
+        .map(|index| format_ident!("field_{index}"))
+        .collect();
+    let names = record.components.iter().map(|component| &component.name);
+    let mut handlers = Vec::new();
+    let mut get_routes = Vec::new();
+    let mut post_routes = Vec::new();
+
+    let startup = if let Some(endpoint) = &app.http_endpoint {
+        let route = &endpoint.route;
+        let values = endpoint.record_arguments.iter().map(expression);
+        handlers.push(quote! {
+            fn handle_0(&self, arg_0: i32) -> ResponseRecord {
+                ResponseRecord { #(#fields: #values),* }
+            }
+        });
+        quote! { j2r_native::serve(#route, move |arg_0: i32| controller.handle_0(arg_0).into()).await }
+    } else {
+        for route in &app.http_routes {
+            let function = format_ident!("handle_{}", route.handler_index.unwrap());
+            let path = &route.route;
+            let values = route.record_arguments.iter().map(expression);
+            match Verb::try_from(route.verb).unwrap() {
+                Verb::Get => {
+                    handlers.push(quote! {
+                        fn #function(&self, arg_0: i32) -> ResponseRecord {
+                            ResponseRecord { #(#fields: #values),* }
+                        }
+                    });
+                    get_routes.push(quote! {
+                        .route(#path, j2r_native::get_route(move |arg_0: i32| controller.#function(arg_0).into()))
+                    });
+                }
+                Verb::Post => {
+                    let components = app
+                        .request_record
+                        .as_ref()
+                        .unwrap()
+                        .components
+                        .iter()
+                        .map(|field| &field.name);
+                    handlers.push(quote! {
+                        fn #function(&self, input: Vec<i32>) -> ResponseRecord {
+                            ResponseRecord { #(#fields: #values),* }
+                        }
+                    });
+                    post_routes.push(quote! {
+                        .route(#path, j2r_native::post_route(&[#(#components),*],
+                            move |input: Vec<i32>| controller.#function(input).into()))
+                    });
+                }
+                Verb::Unspecified => unreachable!("validated HTTP verb"),
+            }
+        }
+        quote! {
+            let get_routes = axum::Router::new() #(#get_routes)*;
+            let post_routes = axum::Router::new() #(#post_routes)*;
+            j2r_native::serve_routes(get_routes, post_routes).await
+        }
+    };
+
+    quote! {
+        #[derive(Clone, Copy)]
+        struct Service;
+
+        impl Service {
+            fn evaluate(&self, arg_0: i32) -> i32 { #service_result }
+        }
+
+        struct ResponseRecord { #(#fields: i32),* }
+
+        impl From<ResponseRecord> for serde_json::Value {
+            fn from(record: ResponseRecord) -> Self {
+                let mut object = serde_json::Map::new();
+                #(object.insert(#names.to_owned(), serde_json::Value::from(record.#fields));)*
+                serde_json::Value::Object(object)
+            }
+        }
+
+        #[derive(Clone, Copy)]
+        struct Controller { service: Service }
+
+        impl Controller { #(#handlers)* }
+
+        #[tokio::main]
+        async fn main() -> std::io::Result<()> {
+            let service = Service;
+            let controller = Controller { service };
+            #startup
+        }
+    }
+}
+
 fn expression(expr: &Expr) -> TokenStream {
     match expr.value.as_ref().unwrap() {
         Value::Literal(value) => quote! { #value },
         Value::ParameterIndex(index) => {
             let arg = format_ident!("arg_{index}");
             quote! { #arg }
+        }
+        Value::RequestComponent(index) => {
+            let index = *index as usize;
+            quote! { input[#index] }
         }
         Value::ServiceCall(call) => {
             let argument = expression(call.argument.as_ref().unwrap());

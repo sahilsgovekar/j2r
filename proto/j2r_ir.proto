@@ -20,6 +20,8 @@ message Application {
   HttpEndpoint http_endpoint = 9;
   ServiceBinding service_binding = 10;
   RecordDecl response_record = 11;
+  RecordDecl request_record = 12;
+  repeated HttpRoute http_routes = 13;
 }
 message Method {
   string name = 1;
@@ -27,6 +29,7 @@ message Method {
   Expr int_result = 3;
   Location location = 4;
   string declaring_class = 5;
+  string record_parameter = 6;
 }
 message Expr {
   Location location = 1;
@@ -36,6 +39,7 @@ message Expr {
     Binary binary = 4;
     StaticCall static_call = 5;
     ServiceCall service_call = 6;
+    uint32 request_component = 7;
   }
 }
 message Binary {
@@ -93,4 +97,17 @@ message RecordComponent {
 }
 message ServiceCall {
   Expr argument = 1;
+}
+
+message HttpRoute {
+  enum Verb {
+    UNSPECIFIED = 0;
+    GET = 1;
+    POST = 2;
+  }
+  Verb verb = 1;
+  string route = 2;
+  optional uint32 handler_index = 3;
+  repeated Expr record_arguments = 4;
+  Location location = 5;
 }

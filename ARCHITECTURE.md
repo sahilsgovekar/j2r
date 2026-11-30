@@ -91,3 +91,21 @@ flowchart LR
     H[Java Spring Boot reference] --> I[HTTP comparison]
     G --> I
 ```
+
+## Request records and route composition
+
+The next profile adds a typed HTTP route table and an optional input record. Each route identifies its handler and input shape. JDT binds request-record accessors to their declared components, which lower to indexed integer input values. A native JSON decoder applies the pinned Jackson profile's integer conversions before invoking the generated controller. Existing path-variable and service-call expressions retain their meanings.
+
+```mermaid
+flowchart LR
+    A[Controller GET and POST annotations] --> B[Typed route table]
+    C[Request record components and accessors] --> D[Input binding IR]
+    B --> E[Generate method-specific Axum routes]
+    D --> E
+    E --> F[Decode JSON and invoke injected service]
+    F --> G[Serialize response record]
+    H[Spring Boot reference] --> I[HTTP contract comparisons]
+    G --> I
+```
+
+Request JSON is decoded sequentially into the component-indexed input vector. Missing primitive fields keep Java's zero default, and duplicate fields are checked in source order. Generated POST handlers only receive the completed vector after successful decoding. The runtime selects a router by HTTP method before path specificity, preserving an existing GET variable route when a POST literal route overlaps it.

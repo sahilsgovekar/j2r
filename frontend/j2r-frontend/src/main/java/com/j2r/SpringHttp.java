@@ -2,6 +2,7 @@ package com.j2r;
 
 import com.j2r.ir.v1.Application;
 import com.j2r.ir.v1.HttpEndpoint;
+import com.j2r.ir.v1.HttpRoute;
 import com.j2r.ir.v1.Method;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -13,6 +14,8 @@ final class SpringHttp {
     static final String BOOT = "org.springframework.boot.autoconfigure.SpringBootApplication";
     static final String CONTROLLER = "org.springframework.web.bind.annotation.RestController";
     private static final String BOOT_RUNNER = "org.springframework.boot.SpringApplication";
+    static final String POST = "org.springframework.web.bind.annotation.PostMapping";
+    private static final String REQUEST_BODY = "org.springframework.web.bind.annotation.RequestBody";
     private static final String GET = "org.springframework.web.bind.annotation.GetMapping";
     private static final String PATH_VARIABLE = "org.springframework.web.bind.annotation.PathVariable";
     private static final Pattern ROUTE = Pattern.compile("/[A-Za-z0-9_-]+/\\{([A-Za-z_][A-Za-z0-9_]*)\\}");
@@ -92,9 +95,9 @@ final class SpringHttp {
     }
 
     record Handler(MethodDeclaration method, IVariableBinding parameter,
-            ReturnStatement result, NormalAnnotation mapping, String route) {}
+            ReturnStatement result, NormalAnnotation mapping, String route, HttpRoute.Verb verb) {}
 
-    static Handler handler(Analyzer analyzer, MethodDeclaration handler, boolean intReturn) {
+    private static ReturnStatement checkedHandler(Analyzer analyzer, MethodDeclaration handler, boolean intReturn) {
         if (handler.isConstructor() || handler.modifiers().size() != 2
                 || handler.getModifiers() != Modifier.PUBLIC
                 || !handler.typeParameters().isEmpty() || !handler.thrownExceptionTypes().isEmpty()
@@ -105,6 +108,11 @@ final class SpringHttp {
                 || result.getExpression() == null) {
             throw analyzer.unsupported(handler, "expected a public GET handler returning one expression");
         }
+        return result;
+    }
+
+    static Handler handler(Analyzer analyzer, MethodDeclaration handler, boolean intReturn) {
+        var result = checkedHandler(analyzer, handler, intReturn);
         var mapping = handler.modifiers().stream()
             .filter(node -> node instanceof NormalAnnotation annotation
                 && Analyzer.namedType(annotation.resolveTypeBinding(), GET)).findFirst();
@@ -130,7 +138,36 @@ final class SpringHttp {
             throw analyzer.unsupported(parameter, "expected int @PathVariable matching the route placeholder");
         }
 
-        return new Handler(handler, variable, result, annotation, route);
+        return new Handler(handler, variable, result, annotation, route, HttpRoute.Verb.GET);
+    }
+
+    static boolean isPost(MethodDeclaration method) {
+        return method.modifiers().stream().anyMatch(node -> node instanceof NormalAnnotation annotation
+            && Analyzer.namedType(annotation.resolveTypeBinding(), POST));
+    }
+
+    static Handler postHandler(Analyzer analyzer, MethodDeclaration method) {
+        var result = checkedHandler(analyzer, method, false);
+        var mapping = method.modifiers().stream().filter(node -> node instanceof NormalAnnotation annotation
+            && Analyzer.namedType(annotation.resolveTypeBinding(), POST)).findFirst();
+        if (mapping.isEmpty()) throw analyzer.unsupported(method, "expected an explicit JSON @PostMapping");
+        var annotation = (NormalAnnotation) mapping.get();
+        String route = stringMember(annotation, "value");
+        if (annotation.values().size() != 3 || !route.matches("/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+")
+                || !"application/json".equals(stringMember(annotation, "consumes"))
+                || !"application/json".equals(stringMember(annotation, "produces"))) {
+            throw analyzer.unsupported(annotation, "expected a fixed two-segment POST route consuming and producing JSON");
+        }
+        var parameter = (SingleVariableDeclaration) method.parameters().getFirst();
+        var variable = parameter.resolveBinding();
+        if (variable == null || variable.isRecovered() || !variable.getType().isRecord()
+                || parameter.isVarargs() || !parameter.extraDimensions().isEmpty()
+                || !(parameter.getType() instanceof SimpleType type) || !type.annotations().isEmpty()
+                || parameter.modifiers().size() != 1
+                || !hasMarker(parameter.modifiers(), REQUEST_BODY)) {
+            throw analyzer.unsupported(parameter, "expected a plain record parameter with @RequestBody");
+        }
+        return new Handler(method, variable, result, annotation, route, HttpRoute.Verb.POST);
     }
 
     private static Application endpoint(Project project, Application.Builder app, Analyzer analyzer,

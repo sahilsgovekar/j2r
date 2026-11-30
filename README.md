@@ -56,3 +56,5 @@ The Spring classpath fixture verifies offline effective Maven resolution against
 The [Spring HTTP example](howToUse.md#run-the-native-spring-http-example) compiles a single JSON GET route into an Axum server and includes Java-versus-native HTTP tests.
 
 The [constructor injection example](howToUse.md#run-a-service-injected-controller-with-a-record-response) wires a stateless service into the controller and returns a Java record as JSON.
+
+The [JSON request example](howToUse.md#post-json-and-get-routes-in-the-same-application) adds POST request records alongside GET routes and compares native request binding with Jackson.

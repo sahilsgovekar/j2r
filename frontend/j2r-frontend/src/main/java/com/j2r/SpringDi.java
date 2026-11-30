@@ -2,6 +2,8 @@ package com.j2r;
 
 import com.j2r.ir.v1.*;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.HashSet;
 import org.eclipse.jdt.core.dom.*;
 
 final class SpringDi {
@@ -54,17 +56,86 @@ final class SpringDi {
             throw controller.analyzer().unsupported(members.constructor(), "expected exact service type or its interface");
         }
 
+        var routes = members.handlers().stream().map(method -> SpringHttp.isPost(method)
+            ? SpringHttp.postHandler(controller.analyzer(), method)
+            : SpringHttp.handler(controller.analyzer(), method, false)).toList();
+        var responseBinding = routes.getFirst().method().getReturnType2().resolveBinding();
         var records = sources.stream().filter(source -> source.declaration() instanceof RecordDeclaration).toList();
-        if (records.size() != 1) throw boot.unsupported(app, "expected one response record");
-        var record = records.getFirst();
-        var recordIr = checkedRecord(record);
+        var responseSource = recordSource(records, responseBinding, controller.analyzer(), routes.getFirst().method());
+        var recordIr = checkedRecord(responseSource);
+        Source requestSource = null;
+        RecordDecl requestIr = null;
+        for (var route : routes) {
+            if (route.verb() == HttpRoute.Verb.POST) {
+                var candidate = recordSource(records, route.parameter().getType(), controller.analyzer(), route.method());
+                if (requestSource != null && candidate != requestSource) {
+                    throw controller.analyzer().unsupported(route.method(), "POST handlers must use the same request record");
+                }
+                requestSource = candidate;
+                requestIr = checkedRecord(candidate);
+            }
+        }
+        if (requestSource == responseSource) {
+            throw controller.analyzer().unsupported(responseSource.declaration(), "use distinct request and response records");
+        }
         for (Source source : sources) {
-            if (source != controller && source != service && source != contract && source != record) {
-                throw source.analyzer().unsupported(source.declaration(), "extra source type is outside spring-di-record-v1");
+            if (source != controller && source != service && source != contract
+                    && source != responseSource && source != requestSource) {
+                throw source.analyzer().unsupported(source.declaration(), "extra source type is outside the Spring route profile");
             }
         }
 
-        var route = SpringHttp.handler(controller.analyzer(), members.handler(), false);
+        boolean routeTable = routes.size() > 1 || requestSource != null;
+        var application = Analyzer.addArtifacts(boot.application(app), project)
+            .setProfile(routeTable ? "spring-json-routes-v1" : "spring-di-record-v1")
+            .setResponseRecord(recordIr)
+            .setServiceBinding(ServiceBinding.newBuilder().setFieldName(field.getName())
+                .setDependencyType(field.getType().getQualifiedName())
+                .setServiceClass(serviceType.resolveBinding().getQualifiedName())
+                .setMethod(serviceIr).setLocation(controller.analyzer().at(members.constructor())));
+        if (requestIr != null) application.setRequestRecord(requestIr);
+        var identities = new HashSet<String>();
+        for (var route : routes) {
+            String identity = route.verb().name() + " " + route.route();
+            // Path variable names do not distinguish Spring mappings.
+            String matchingIdentity = identity.replaceAll("\\{[^}]+\\}", "{}");
+            if (!identities.add(matchingIdentity)) {
+                throw controller.analyzer().framework(route.mapping(), "J2R-E403", "duplicate HTTP mapping " + identity);
+            }
+            var handler = Method.newBuilder().setName(route.method().getName().getIdentifier())
+                .setDeclaringClass(controllerType.resolveBinding().getQualifiedName())
+                .setLocation(controller.analyzer().at(route.method()));
+            var injected = new Analyzer.InjectedCall(field, invokedMethod.getMethodDeclaration());
+            if (route.verb() == HttpRoute.Verb.POST) {
+                handler.setRecordParameter(route.parameter().getName());
+                injected = new Analyzer.InjectedCall(field, invokedMethod.getMethodDeclaration(), route.parameter(),
+                    requestIr.getComponentsList().stream().map(RecordComponent::getName).toList());
+            } else {
+                handler.addIntParameters(route.parameter().getName());
+            }
+            var arguments = responseArguments(controller.analyzer(), route, responseSource, recordIr, injected);
+            if (routeTable) {
+                application.addHttpRoutes(HttpRoute.newBuilder().setVerb(route.verb()).setRoute(route.route())
+                    .setHandlerIndex(application.getMethodsCount()).addAllRecordArguments(arguments)
+                    .setLocation(controller.analyzer().at(route.mapping())));
+            } else {
+                application.setHttpEndpoint(HttpEndpoint.newBuilder().setRoute(route.route())
+                    .addAllRecordArguments(arguments).setLocation(controller.analyzer().at(route.mapping())));
+            }
+            application.addMethods(handler);
+        }
+        return application.build();
+    }
+
+    private static Source recordSource(List<Source> records, ITypeBinding binding, Analyzer analyzer, ASTNode node) {
+        for (Source source : records) {
+            if (source.declaration().resolveBinding().isEqualTo(binding)) return source;
+        }
+        throw analyzer.unsupported(node, "expected a source record type");
+    }
+
+    private static List<Expr> responseArguments(Analyzer analyzer, SpringHttp.Handler route,
+            Source record, RecordDecl recordIr, Analyzer.InjectedCall injected) {
         var method = route.method();
         if (!(method.getReturnType2() instanceof SimpleType returnType) || !returnType.annotations().isEmpty()
                 || !returnType.resolveBinding().isEqualTo(record.declaration().resolveBinding())
@@ -74,49 +145,36 @@ final class SpringDi {
                 || !recordType.annotations().isEmpty()
                 || !recordType.resolveBinding().isEqualTo(record.declaration().resolveBinding())
                 || creation.arguments().size() != recordIr.getComponentsCount()) {
-            throw controller.analyzer().unsupported(method, "expected a new instance of the response record");
+            throw analyzer.unsupported(method, "expected a new instance of the response record");
         }
         var constructor = creation.resolveConstructorBinding();
         if (constructor == null || constructor.isRecovered()
                 || !constructor.getDeclaringClass().isEqualTo(record.declaration().resolveBinding())
                 || constructor.getParameterTypes().length != recordIr.getComponentsCount()) {
-            throw controller.analyzer().unsupported(creation, "unresolved canonical record constructor");
+            throw analyzer.unsupported(creation, "unresolved canonical record constructor");
         }
-        var endpoint = HttpEndpoint.newBuilder().setRoute(route.route())
-            .setLocation(controller.analyzer().at(route.mapping()));
-        var injected = new Analyzer.InjectedCall(field, invokedMethod.getMethodDeclaration());
+        var arguments = new ArrayList<Expr>();
         for (Object argument : creation.arguments()) {
-            endpoint.addRecordArguments(controller.analyzer().recordArgument(
-                (Expression) argument, route.parameter(), injected));
+            arguments.add(analyzer.recordArgument((Expression) argument, route.parameter(), injected));
         }
-        return Analyzer.addArtifacts(boot.application(app), project).setProfile("spring-di-record-v1")
-            .setHttpEndpoint(endpoint)
-            .setResponseRecord(recordIr)
-            .setServiceBinding(ServiceBinding.newBuilder().setFieldName(field.getName())
-                .setDependencyType(field.getType().getQualifiedName())
-                .setServiceClass(serviceType.resolveBinding().getQualifiedName())
-                .setMethod(serviceIr).setLocation(controller.analyzer().at(members.constructor())))
-            .addMethods(Method.newBuilder().setName(method.getName().getIdentifier())
-                .setDeclaringClass(controllerType.resolveBinding().getQualifiedName())
-                .addIntParameters(route.parameter().getName()).setLocation(controller.analyzer().at(method)))
-            .build();
+        return arguments;
     }
 
-    private record Members(IVariableBinding field, MethodDeclaration constructor, MethodDeclaration handler) {}
+    private record Members(IVariableBinding field, MethodDeclaration constructor, List<MethodDeclaration> handlers) {}
 
     private static Members controllerMembers(Analyzer analyzer, TypeDeclaration type) {
         FieldDeclaration field = null;
         MethodDeclaration constructor = null;
-        MethodDeclaration handler = null;
+        var handlers = new ArrayList<MethodDeclaration>();
         for (Object member : type.bodyDeclarations()) {
             if (member instanceof FieldDeclaration value && field == null) field = value;
             else if (member instanceof MethodDeclaration method && method.isConstructor() && constructor == null) {
                 constructor = method;
-            } else if (member instanceof MethodDeclaration method && !method.isConstructor() && handler == null) {
-                handler = method;
-            } else throw analyzer.unsupported((ASTNode) member, "expected one field, one constructor and one route");
+            } else if (member instanceof MethodDeclaration method && !method.isConstructor()) {
+                handlers.add(method);
+            } else throw analyzer.unsupported((ASTNode) member, "expected one field, one constructor and route methods");
         }
-        if (field == null || constructor == null || handler == null
+        if (field == null || constructor == null || handlers.isEmpty()
                 || field.modifiers().size() != 2 || field.getModifiers() != (Modifier.PRIVATE | Modifier.FINAL)
                 || !(field.getType() instanceof SimpleType fieldType) || !fieldType.annotations().isEmpty()
                 || field.fragments().size() != 1) {
@@ -148,7 +206,7 @@ final class SpringDi {
                 || !variable.isEqualTo(value.resolveBinding())) {
             throw analyzer.unsupported(constructor, "expected this.service = constructorParameter");
         }
-        return new Members(binding, constructor, handler);
+        return new Members(binding, constructor, List.copyOf(handlers));
     }
 
     private static TypeDeclaration checkedService(Source source) {

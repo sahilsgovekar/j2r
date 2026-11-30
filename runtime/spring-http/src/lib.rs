@@ -1,34 +1,93 @@
+mod request;
+
 use axum::{
     Json, Router,
-    extract::{OriginalUri, Path, rejection::PathRejection},
-    http::StatusCode,
+    extract::{OriginalUri, Path, Request, rejection::PathRejection},
+    http::{Method, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{MethodRouter, get, post},
 };
 use serde_json::json;
 use time::{OffsetDateTime, macros::format_description};
+use tower::ServiceExt;
 
 pub async fn serve(
     route: &str,
     evaluate: impl Fn(i32) -> serde_json::Value + Copy + Send + Sync + 'static,
 ) -> std::io::Result<()> {
-    let app =
-        Router::new()
-            .route(
-                route,
-                get(
-                    move |OriginalUri(uri): OriginalUri,
-                          path: Result<Path<String>, PathRejection>| async move {
-                        match path.ok().and_then(|Path(value)| parse_path_int(&value)) {
-                            Some(value) => Json(evaluate(value)).into_response(),
-                            None => error(StatusCode::BAD_REQUEST, uri.path()),
-                        }
-                    },
-                ),
-            )
-            .fallback(|OriginalUri(uri): OriginalUri| async move {
-                error(StatusCode::NOT_FOUND, uri.path())
-            });
+    serve_app(with_errors(Router::new().route(route, get_route(evaluate)))).await
+}
+
+pub fn get_route(
+    evaluate: impl Fn(i32) -> serde_json::Value + Copy + Send + Sync + 'static,
+) -> MethodRouter {
+    get(
+        move |OriginalUri(uri): OriginalUri, path: Result<Path<String>, PathRejection>| async move {
+            match path.ok().and_then(|Path(value)| parse_path_int(&value)) {
+                Some(value) => Json(evaluate(value)).into_response(),
+                None => error(StatusCode::BAD_REQUEST, uri.path()),
+            }
+        },
+    )
+}
+
+pub fn post_route(
+    components: &'static [&'static str],
+    evaluate: impl Fn(Vec<i32>) -> serde_json::Value + Copy + Send + Sync + 'static,
+) -> MethodRouter {
+    post(move |request: Request| async move {
+        let path = request.uri().path().to_owned();
+        let content_type = request
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok());
+        let media_type = content_type
+            .and_then(|value| value.split(';').next())
+            .unwrap_or("")
+            .trim();
+        if !media_type.eq_ignore_ascii_case("application/json") {
+            return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, &path);
+        }
+        let bytes = match axum::body::to_bytes(request.into_body(), usize::MAX).await {
+            Ok(bytes) => bytes,
+            Err(_) => return error(StatusCode::BAD_REQUEST, &path),
+        };
+        match request::decode(&bytes, components) {
+            Ok(values) => Json(evaluate(values)).into_response(),
+            Err(_) => error(StatusCode::BAD_REQUEST, &path),
+        }
+    })
+}
+
+pub async fn serve_routes(get_routes: Router, post_routes: Router) -> std::io::Result<()> {
+    // Spring chooses the verb before comparing mapping specificity.
+    let combined = with_errors(get_routes.clone().merge(post_routes.clone()));
+    let get_routes = get_routes.fallback_service(combined.clone());
+    let post_routes = post_routes.fallback_service(combined.clone());
+    let app = Router::new().fallback(move |request: Request| {
+        let selected = match *request.method() {
+            Method::GET | Method::HEAD => get_routes.clone(),
+            Method::POST => post_routes.clone(),
+            _ => combined.clone(),
+        };
+        async move {
+            let Ok(response) = selected.oneshot(request).await;
+            response
+        }
+    });
+    serve_app(app).await
+}
+
+fn with_errors(app: Router) -> Router {
+    app.fallback(
+        |OriginalUri(uri): OriginalUri| async move { error(StatusCode::NOT_FOUND, uri.path()) },
+    )
+    .method_not_allowed_fallback(|OriginalUri(uri): OriginalUri| async move {
+        error(StatusCode::METHOD_NOT_ALLOWED, uri.path())
+    })
+}
+
+async fn serve_app(app: Router) -> std::io::Result<()> {
     let address = std::env::var("J2R_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Listening on {}", listener.local_addr()?);

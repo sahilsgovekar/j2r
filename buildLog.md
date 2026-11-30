@@ -140,3 +140,34 @@ Local macOS verification completed with the following commands.
 | Documented build under `build/spring-di-record-demo` | Produced validated IR, generated Rust and the native server. It returned HTTP 200 and `{"id":4,"price":5}` with only J2R_ADDR supplied in its environment. |
 
 The generated macOS executable links only system libraries. The updated Ubuntu CI workflow has yet to run remotely. The profile is limited to a single stateless service and a plain all-int record, with the HTTP restrictions documented in COMPATIBILITY.md.
+
+## 29. Request records and multiple-route design
+
+Extend the constructor-injection profile with multiple GET/POST handlers and one plain all-int request record. Keep the existing route fields and profiles readable and add a typed route table for the new profile. Resolve request accessors by JDT binding and preserve their component indices in IR. Establish Jackson's primitive-int body behavior against the Java reference before implementing native decoding. HTTP differential tests will cover valid bodies, absent or invalid fields, malformed JSON and route composition.
+
+## 30. JSON binding and route generation
+
+Added a typed route-table message, request-record metadata and an indexed request-access expression. The frontend resolves @PostMapping, @RequestBody and canonical record accessors through the locked classpath. It supports multiple controller methods and detects duplicate mappings after normalizing path-variable names. The Rust validator checks route-handler references, request component indices, record arity and method-specific input contexts.
+
+The runtime uses separate GET and POST routers before the shared fallback. This preserves Spring's method-first route choice for the overlapping GET /prices/{id} and POST /prices/calculate paths. A streaming JSON visitor implements the observed Jackson int defaults and coercions and checks every duplicate field occurrence. The generated handlers keep request component indices tied to the source record declaration order.
+
+## 31. JSON request differential coverage
+
+The new suite compares the two-route fixture with its real Spring Boot reference for JSON coercions, overflow, missing and null fields, unknown and duplicate properties, malformed roots and bodies, content types and method/path overlaps. A mutated fixture reorders and renames request components, changes service arithmetic and response field names, changes a POST path and adds a third route. These changes verify that input binding and route generation follow Java source. Negative builds cover optional-body annotations, PUT mappings, a non-int record component and duplicate POST mappings.
+
+The native executable was also run with only its loopback address in the process environment. POST /prices/calculate returned HTTP 200 and {"id":4,"price":13}. System-library inspection found no JVM dependency.
+
+## 32. JSON request and multiple-route acceptance results
+
+| Command | Local result |
+| --- | --- |
+| `mvn -B -f frontend/j2r-frontend/pom.xml package` | All 7 Java tests passed and the frontend was rebuilt. |
+| Both compiler and HTTP runtime Rust formatting checks | Passed. |
+| `cargo test --workspace --locked` | All 9 tests passed, including route-table round-trip, invalid handler references, request access contexts and duplicate path patterns. |
+| `cargo test --offline --locked --manifest-path runtime/spring-http/Cargo.toml` | All 3 tests passed, including Jackson int coercions and invalid duplicate fields. |
+| `python3 integration-tests/spring-json-routes.py` | All 51 HTTP comparisons matched Spring Boot. All 4 unsupported-source cases blocked IR and release publication with source-located diagnostics. |
+| Existing Spring DI and single-route HTTP differential suites | All 15 and 14 comparisons passed respectively, along with their rejection cases. |
+| Calculator, HelloWorld, static calls, multi-file and Spring classpath suites | All passed. |
+| Native artifact under `build/spring-json-routes` | Validated as two HTTP routes. Returned HTTP 200 and {"id":4,"price":13} for the documented POST body with only J2R_ADDR in its environment. |
+
+Verification ran on macOS arm64. The generated executable links only system libraries. Ubuntu CI now includes the new suite and has yet to run remotely. Request and response records remain limited to plain int components under the declared UTF-8 JSON contract.

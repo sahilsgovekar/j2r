@@ -41,3 +41,9 @@ Use the locked Spring Boot starter-web graph to bind one explicit JSON GET route
 Accept one controller, one stateless service bean, an optional service interface and one record with int components. Resolve the constructor dependency and invoked service method by JDT binding. Generate native construction and record JSON mapping. Preserve the single-route profile. Compare normal and overflow responses and the existing 400/404 contract against Spring Boot, mutate service logic and record fields to verify source-derived behavior, and require source-located errors for missing and ambiguous beans.
 
 The constructor injection and JSON record milestone passed local acceptance. The service interface and concrete dependency forms both matched the Java reference. Follow-up work can expand the framework profile with request DTOs, validation and multiple routes before persistence.
+
+### JSON requests and multiple-route milestone
+
+Add POST JSON request-record binding alongside the existing GET route. Generate a native route table and binding-derived request component access. Compare both servers for valid and overflow inputs, missing/null fields, incorrect types, malformed JSON and unknown routes. Preserve constructor injection, record responses and prior profiles. Unsupported mapping or DTO constructs must block builds with source-located diagnostics.
+
+The JSON requests and multiple-route milestone passed local acceptance. Both the two-route fixture and its three-route mutation matched Spring Boot. Validation annotations and broader DTO types remain follow-up milestones.

@@ -353,7 +353,12 @@ final class Analyzer {
         return expr(node, List.of(parameter.getKey()), Map.of(), 0);
     }
 
-    record InjectedCall(IVariableBinding field, IMethodBinding method) {}
+    record InjectedCall(IVariableBinding field, IMethodBinding method,
+            IVariableBinding request, List<String> requestComponents) {
+        InjectedCall(IVariableBinding field, IMethodBinding method) {
+            this(field, method, null, List.of());
+        }
+    }
 
     Expr recordArgument(Expression node, IVariableBinding parameter, InjectedCall service) {
         return expr(node, List.of(parameter.getKey()), Map.of(), service, 0);
@@ -390,6 +395,18 @@ final class Analyzer {
                     .setLeft(expr(binary.getLeftOperand(), keys, targets, service, depth + 1))
                     .setRight(expr(binary.getRightOperand(), keys, targets, service, depth + 1))).build();
             }
+        }
+        if (service != null && service.request() != null
+                && node instanceof MethodInvocation call && call.typeArguments().isEmpty()
+                && call.arguments().isEmpty() && call.getExpression() instanceof SimpleName receiver
+                && service.request().isEqualTo(receiver.resolveBinding())) {
+            var target = call.resolveMethodBinding();
+            int index = service.requestComponents().indexOf(call.getName().getIdentifier());
+            if (index >= 0 && target != null && !target.isRecovered()
+                    && target.getDeclaringClass().isEqualTo(service.request().getType())) {
+                return ir.setRequestComponent(index).build();
+            }
+            throw unsupported(call, "expected a canonical request record accessor");
         }
         if (service != null && node instanceof MethodInvocation call && call.typeArguments().isEmpty()
                 && call.arguments().size() == 1) {

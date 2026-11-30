@@ -49,8 +49,13 @@ def port(process, log, pattern):
     raise AssertionError(f"Server did not start:\n{log.read_text()}")
 
 
-def request(port_number, path):
-    req = Request(f"http://127.0.0.1:{port_number}{path}", headers={"Accept": "application/json"})
+def request(port_number, path, method="GET", body=None, content_type=None):
+    headers = {"Accept": "application/json"}
+    if content_type is not None:
+        headers["Content-Type"] = content_type
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    req = Request(f"http://127.0.0.1:{port_number}{path}", headers=headers, data=body, method=method)
     try:
         response = urlopen(req, timeout=5)
     except HTTPError as error:
@@ -67,9 +72,14 @@ def normalized_error(body):
 
 
 def compare(java_port, native_port, cases):
-    for path, status, expected in cases:
-        java_status, java_type, java_body = request(java_port, path)
-        native_status, native_type, native_body = request(native_port, path)
+    for case in cases:
+        if len(case) == 3:
+            path, status, expected = case
+            method, body, content_type = "GET", None, None
+        else:
+            method, path, body, content_type, status, expected = case
+        java_status, java_type, java_body = request(java_port, path, method, body, content_type)
+        native_status, native_type, native_body = request(native_port, path, method, body, content_type)
         assert java_status == native_status == status, (path, java_status, native_status)
         assert java_type == native_type == "application/json", (path, java_type, native_type)
         if status == 200:
@@ -83,7 +93,7 @@ def compare(java_port, native_port, cases):
                 "error": expected,
                 "path": path.split("?", 1)[0],
             }, (path, java_body, native_body)
-        print(f"PASS GET {path} ({status})", flush=True)
+        print(f"PASS {method} {path} ({status})", flush=True)
 
 
 def run_case(project, work, cases):

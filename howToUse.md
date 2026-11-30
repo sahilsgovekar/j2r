@@ -134,3 +134,30 @@ J2R_ADDR=127.0.0.1:8080 ./build/spring-di-record-demo/release/j2r-native
 In another terminal, run `curl -i -H 'Accept: application/json' http://127.0.0.1:8080/prices/4`. The response is HTTP 200 with the JSON object `{"id":4,"price":5}`. Generated Rust is under `build/spring-di-record-demo/generated-rust/src/main.rs`. Stop the server with Ctrl+C.
 
 Run `python3 integration-tests/spring-di-record.py` to compare the Java and native servers. The harness also changes the service arithmetic and record fields and checks missing and ambiguous constructor bindings. See [the compatibility profile](COMPATIBILITY.md#constructor-injection-and-record-profile-spring-di-record-v1) for the supported source shapes.
+
+## POST JSON and GET routes in the same application
+
+The fixture in `examples/spring-json-routes` has a GET route and a POST route. Its request record is `PriceRequest(int id, int subtotal, int fee)`. The POST handler computes the service input from `request.subtotal() + request.fee()` and returns the shared response record.
+
+After the Maven/Cargo cache setup in the Spring HTTP instructions, build into a new output directory and start the native server.
+
+```sh
+mvn -B -f frontend/j2r-frontend/pom.xml package
+cargo fetch --locked --manifest-path runtime/spring-http/Cargo.toml
+mkdir -p build
+cargo run --locked -p j2r -- build examples/spring-json-routes build/spring-json-routes-demo \
+  frontend/j2r-frontend/target/j2r-frontend-0.1.0.jar
+J2R_ADDR=127.0.0.1:8080 ./build/spring-json-routes-demo/release/j2r-native
+```
+
+From another terminal, try both routes.
+
+```sh
+curl -i -H 'Accept: application/json' http://127.0.0.1:8080/prices/4
+curl -i -H 'Accept: application/json' -H 'Content-Type: application/json' \
+  -d '{"id":4,"subtotal":10,"fee":2}' http://127.0.0.1:8080/prices/calculate
+```
+
+The GET response is `{"id":4,"price":5}`. The POST response is `{"id":4,"price":13}`. Both use HTTP 200. Stop the server with Ctrl+C.
+
+Run `python3 integration-tests/spring-json-routes.py` to compare native and Java responses for JSON coercion, malformed input and multiple routes. The compatibility profile documents the supported request shape and Jackson defaults. A missing integer field defaults to zero, so an empty JSON object is accepted.

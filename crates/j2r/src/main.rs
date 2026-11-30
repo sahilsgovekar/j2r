@@ -17,6 +17,9 @@ fn run() -> Result<(), String> {
             let summary = match (&app.console_main, &app.http_endpoint) {
                 (_, Some(endpoint)) => format!("GET {}", endpoint.route),
                 (Some(main), _) => format!("{} print operations", main.lines.len()),
+                (None, None) if !app.http_routes.is_empty() => {
+                    format!("{} HTTP routes", app.http_routes.len())
+                }
                 (None, None) => format!("{} methods", app.methods.len()),
             };
             println!("{}: {summary} ({})", app.class_name, app.profile);
@@ -55,7 +58,7 @@ fn build(project: &Path, output: &Path, jar: &Path) -> Result<(), String> {
     fs::create_dir_all(generated.join("src")).map_err(io_error)?;
     let mut cargo = Command::new("cargo");
     cargo.args(["+1.96.0", "build", "--release", "--offline"]);
-    let manifest = if app.http_endpoint.is_some() {
+    let manifest = if app.http_endpoint.is_some() || !app.http_routes.is_empty() {
         fs::write(
             generated.join("Cargo.lock"),
             include_str!("../../../runtime/spring-http/Cargo.lock"),
@@ -64,6 +67,11 @@ fn build(project: &Path, output: &Path, jar: &Path) -> Result<(), String> {
         fs::write(
             generated.join("src/lib.rs"),
             include_str!("../../../runtime/spring-http/src/lib.rs"),
+        )
+        .map_err(io_error)?;
+        fs::write(
+            generated.join("src/request.rs"),
+            include_str!("../../../runtime/spring-http/src/request.rs"),
         )
         .map_err(io_error)?;
         cargo.arg("--locked");
