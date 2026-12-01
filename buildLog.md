@@ -233,3 +233,17 @@ The former unsupported-component regression used a String field. String fields a
 | Documented build under `build/spring-string-dto-demo` | Produced validated IR for three routes and the native server. With only J2R_ADDR supplied in its environment, a valid request returned 200 and {"id":4,"price":13,"name":"Ada","note":null}, while an ASCII-blank name returned 400. |
 
 Verification ran on macOS arm64. The executable links only system libraries. The Ubuntu workflow includes the new suite and has yet to run remotely. String support covers nullable DTO fields, direct accessor copies, ordinary literals and nulls under the declared profile.
+
+## 41. Milestone 14 remote CI verification
+
+The repository is now connected to https://github.com/sahilsgovekar/j2r on main, and GitHub CLI authentication is available. The first Prototype CI run is https://github.com/sahilsgovekar/j2r/actions/runs/46678548833 at commit f1ed65c3df13ec9955937967c24651eeceaf940f. Its GitHub-hosted Ubuntu execution is the baseline evidence for this milestone. Check every compiler, frontend, runtime and differential-test step and resolve actual failures before updating completion status. Repository-local author and committer defaults remain sahilsgovekar <sahilgovekarcoding@gmail.com>.
+
+## 42. Milestone 14 remote acceptance results
+
+GitHub Actions run 46678548833 completed successfully at https://github.com/sahilsgovekar/j2r/actions/runs/46678548833. The prototype job ran from 15:23:50 to 15:30:25 UTC on 2026-12-01 using GitHub-hosted Ubuntu 24.04.5, runner image 20261122.23.1, Temurin 21.0.13+2 and Rust 1.96.0. It tested commit f1ed65c3df13ec9955937967c24651eeceaf940f.
+
+The remote logs confirm 7 Java tests, 14 compiler Rust tests, 6 HTTP runtime Rust tests, both formatting checks, all five shell integration suites and all five Python HTTP suites passed. The HTTP counts were 14, 15, 51, 58 and 52, totaling 190 comparisons. The Java setup log reported a Maven cache miss, and the recorded Maven/Cargo setup populated and verified the required dependencies successfully.
+
+The run exposed deprecation warnings for Java setup v4 and implicit rustup toolchain installation. Updated checkout and Java setup to v5 for Node 24 support and added explicit pinned Rust installation, and added manual dispatch for repeat runs. The workflow update and completion documentation will be checked by the next push-triggered run.
+
+Marked milestone 14 DONE and refreshed the handoff, roadmap and usage documentation. The detailed evidence is in docs/ci/milestone-14.md. Milestones 15 and 16 remain TODO.

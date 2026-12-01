@@ -218,3 +218,18 @@ curl -i -H 'Content-Type: application/json' \
 The response is HTTP 200 with `{"id":4,"price":13,"name":"Ada","note":null}`. A missing, null or ASCII-whitespace-only name returns 400 on the validated route. Sending the same body to /prices/raw skips validation. Fields can be copied into responses or populated with ordinary String and null literals.
 
 Run `python3 integration-tests/spring-string-dto.py` to compare nullable fields, escaped text, Unicode, UTF-16 length checks and scalar coercion against Spring Boot. It also changes record order, names, bounds and response literals and verifies unsupported String operations fail at build time.
+
+## Verify the baseline on GitHub Actions
+
+The Prototype CI workflow runs on pushes, pull requests and manual dispatch in the connected repository. It sets up Java 21, explicitly installs Rust 1.96.0 and runs the frontend, compiler, HTTP runtime and all ten integration suites on Ubuntu 24.04.
+
+The [milestone 14 verification record](docs/ci/milestone-14.md) documents the first successful remote baseline, including cold Maven-cache setup and 190 Java/native HTTP comparisons. The executable setup and verification commands are also listed in [AGENT.md](AGENT.md#verification-commands).
+
+With GitHub CLI signed in, inspect and monitor runs using the following commands.
+
+```sh
+gh run list --repo sahilsgovekar/j2r --workflow "Prototype CI"
+gh run watch RUN_ID --repo sahilsgovekar/j2r --exit-status
+```
+
+Replace RUN_ID with the run shown by the first command. The Actions page also supports manually starting the workflow through Run workflow.

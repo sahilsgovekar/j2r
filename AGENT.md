@@ -31,13 +31,13 @@ Some early paragraphs describe earlier slices. Read the later profile sections a
 
 ## Milestone position
 
-The master roadmap contains 76 sequential milestones. Milestones 01 through 13 are DONE within their stated tested scope. Milestones 14 through 76 are TODO.
+The master roadmap contains 76 sequential milestones. Milestones 01 through 14 are DONE within their stated tested scope. Milestones 15 through 76 are TODO.
 
-The latest implemented feature is milestone 13, String and nullable String DTOs. The most recent build log entry is step 40, its acceptance results. Creation of milestone.md and these handoff files added documentation.
+The latest language/framework feature is milestone 13, String and nullable String DTOs. Milestone 14 verified the complete existing baseline on remote Ubuntu CI. Build log steps 41 and 42 record the remote run and CI setup updates.
 
-The first outstanding milestone is 14, verification of the existing baseline on clean remote CI. A GitHub Actions workflow exists, while successful remote execution remains unverified. The repository originally had no Git metadata. Inspect its current repository and remote state before planning external CI work.
+The first outstanding milestone is 15, application inventory and compatibility reporting. The repository is connected to https://github.com/sahilsgovekar/j2r on main. The full baseline passed in [GitHub Actions run 46678548833](https://github.com/sahilsgovekar/j2r/actions/runs/46678548833). See [the verification record](docs/ci/milestone-14.md) for environment and results. Repository-local commits use sahilsgovekar <sahilgovekarcoding@gmail.com>.
 
-After baseline CI, the roadmap proceeds through application inventory/reporting, production IR/compiler stages and broader Java semantics before expanding general Spring behavior and persistence. Current user instructions determine the next task and its priority. Record external prerequisites accurately and keep authorized local progress moving.
+The roadmap proceeds through application inventory/reporting, production IR/compiler stages and broader Java semantics before expanding general Spring behavior and persistence. The current resumed task covers milestone 14. Milestones 15 and 16 await a new implementation request. Current user instructions determine the next task and its priority. Record external prerequisites accurately and keep authorized local progress moving.
 
 ## Current capability profiles
 
@@ -199,7 +199,7 @@ The classpath suites populate their trusted fixture dependencies and compare ord
 
 ### Latest recorded results
 
-These are historical local results from buildLog.md step 40. Record fresh results for new changes.
+The unit and differential counts below passed locally in buildLog.md step 40 and on remote Ubuntu in step 42. Record fresh results for new changes.
 
 | Verification | Recorded result |
 | --- | --- |
@@ -212,7 +212,7 @@ These are historical local results from buildLog.md step 40. Record fresh result
 | Constructor injection/record comparisons | 15 passed |
 | Initial Spring HTTP comparisons | 14 passed |
 | Remaining shell suites and negative cases | Passed |
-| Remote Ubuntu CI | Unverified, milestone 14 TODO |
+| Remote Ubuntu CI | Passed, milestone 14 DONE. GitHub Actions run 46678548833. |
 
 Native demo executables were run with only J2R_ADDR in their environment. macOS system-library inspection found no JVM dependency. Additional platform qualification remains roadmap work.
 

@@ -59,3 +59,9 @@ The Jakarta request validation milestone passed local acceptance. The native ser
 Add String components in request/response records, direct component copies and String/null literals in response construction. Preserve default Jackson null serialization and validate strings with @NotBlank and @Size. Compare missing/null inputs, escapes, Unicode/emoji, whitespace and UTF-16 size bounds with Spring Boot. Keep the numeric service and previous profiles working, and reject unsupported String operations or constraint forms at source.
 
 The String and nullable DTO milestone passed local acceptance. Typed request/response records, UTF-16 preservation, null inclusion, scalar coercion, NotBlank and Size matched the Java reference. String methods, concatenation and additional reference types remain later language/profile work.
+
+### Milestone 14 remote baseline verification
+
+Use the connected sahilsgovekar/j2r repository and its GitHub-hosted Ubuntu workflow to execute the complete existing baseline. Check actual job/step results and dependency-cache setup, fix observed platform failures, and publish the run URL and measured results in buildLog.md. Mark milestone 14 DONE only after the remote suites pass, then refresh the agent handoff and usage verification notes. Milestones 15 and 16 remain outside this resumed task.
+
+Milestone 14 passed its remote acceptance gate on 2026-12-01. The full GitHub-hosted Ubuntu baseline succeeded, including cold Maven-cache setup and all 190 HTTP comparisons. The CI workflow now uses checkout/Java setup v5, explicitly installs the pinned Rust toolchain, and supports manual dispatch. See docs/ci/milestone-14.md and buildLog.md for the recorded run.
